@@ -5,13 +5,14 @@
  */
 import { requireScopes, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { FieldValue } from "firebase-admin/firestore";
 import * as writes from "@/lib/admin-writes";
 import { userCol } from "@/lib/admin-writes";
 import { CHECKPOINT_TYPE_DEFAULTS } from "@/lib/checkpoints";
 import { splitTopics, topicRevisionSeed } from "@/lib/classlog-plan";
 import { effectiveCourseStatus } from "@/lib/courses";
 import { addDaysToKey } from "@/lib/dates";
-import { diff, patchKeys, releaseFinishedWork, runWrite, type ActivityChange } from "@/lib/mcp/activity";
+import { actorInput, butlerNever, butlerRefusal, diff, patchKeys, releaseFinishedWork, runWrite, type ActivityChange } from "@/lib/mcp/activity";
 import { compact, fail, requireModule, type ToolContext } from "@/lib/mcp/context";
 import { paperView, taskView } from "@/lib/mcp/views";
 import { inboxPaper } from "@/lib/paper-capture";
@@ -69,7 +70,7 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Create a task",
       description:
-        "Adds a task. courseId must be an active course; bucket needs a courseId. maxChunkMinutes is kept inside the person's sitting bounds. A fixedTime task is never split. kind \"external\" is a hard deadline outside Workload (forms, visas, fees).",
+        "Adds a task. courseId must be an active course; bucket needs a courseId. maxChunkMinutes is kept inside the person's sitting bounds. A fixedTime task is never split. kind \"external\" is a hard deadline outside Workload (forms, visas, fees). expiresOn (a soft suggestion's last useful day): after it an unfinished task reads \"expired\" and leaves every open list, overdue count and planning offer; never use it for a hard deadline (that's dueDate). doneWhen says what finished looks like.",
       inputSchema: z.object({
         title: z.string().min(1).max(300),
         description: z.string().max(5000).optional(),
@@ -85,6 +86,9 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
         maxChunkMinutes: z.number().int().min(5).max(480).optional(),
         splittable: z.boolean().optional(),
         fixedTime: fixedTime.optional(),
+        expiresOn: dateKey.optional(),
+        doneWhen: z.string().max(500).optional(),
+        as: actorInput,
         idempotencyKey
       }),
       annotations: WRITE,
@@ -92,6 +96,8 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
     },
     async (input) =>
       runWrite(ctx, "create_task", input.idempotencyKey, async () => {
+        const today = (await ctx.frame()).today;
+        if (input.expiresOn && input.expiresOn < today) return fail(`expiresOn ${input.expiresOn} has already passed; the task would be expired from the start.`);
         if (input.bucket && !input.courseId) return fail("A bucket only means something on a course task: pass courseId too.");
         if (input.courseId) {
           const course = await activeCourse(ctx, input.courseId);
@@ -115,7 +121,10 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
           weeklyTargetDay: input.weeklyTargetDay,
           maxChunkMinutes: chunk,
           splittable: input.fixedTime ? false : input.splittable,
-          fixedTime: input.fixedTime
+          fixedTime: input.fixedTime,
+          expiresOn: input.expiresOn,
+          doneWhen: input.doneWhen?.trim() || undefined,
+          source: input.as === "butler" ? "butler" : undefined
         };
         const id = await writes.createTask(ctx.uid, task);
         const created = (await ctx.get<Task>("tasks", id))!;
@@ -123,7 +132,7 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
           result: compact({ created: taskView(created, { full: true }), note: chunk !== input.maxChunkMinutes ? `maxChunkMinutes was kept inside the sitting bounds (${bounds.minChunkMinutes}–${bounds.maxChunkMinutes}).` : undefined }),
           changes: [{ targetType: "task", targetId: id, title: created.title, before: null, after: taskView(created, { full: true }) }]
         };
-      })
+      }, input.as)
   );
 
   server.registerTool(
@@ -131,7 +140,7 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Update a task",
       description:
-        "Changes a task's fields. Pass null to clear an optional field. status here is only todo or in_progress; use complete_task and reopen_task to finish or reopen. Clearing courseId also clears bucket.",
+        "Changes a task's fields. Pass null to clear an optional field. status here is only todo or in_progress; use complete_task and reopen_task to finish or reopen, dismiss_task to let it go. Clearing courseId also clears bucket. A later expiresOn brings an expired task back.",
       inputSchema: z.object({
         id: z.string(),
         title: z.string().min(1).max(300).optional(),
@@ -149,19 +158,24 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
         maxChunkMinutes: z.number().int().min(5).max(480).nullable().optional(),
         splittable: z.boolean().nullable().optional(),
         fixedTime: fixedTime.nullable().optional(),
+        expiresOn: dateKey.nullable().optional(),
+        doneWhen: z.string().max(500).nullable().optional(),
+        as: actorInput,
         idempotencyKey
       }),
       annotations: WRITE,
       scopeChallenge: needsWrite
     },
-    async ({ id, idempotencyKey: key, estimatedSessions, status, weeklyTargetDay, ...input }) =>
+    async ({ id, idempotencyKey: key, estimatedSessions, status, weeklyTargetDay, as: actor, ...input }) =>
       runWrite(ctx, "update_task", key, async () => {
         const task = await ctx.get<Task>("tasks", id);
         if (!task) return fail(`No task with id ${id}.`);
+        const notButlers = butlerRefusal(actor, task, `"${task.title}"`);
+        if (notButlers) return fail(notButlers);
         if (status && task.status === "done") return fail("That task is done; use reopen_task to reopen it.");
         const { set, cleared } = setsAndClears(
           { ...input, ...(estimatedSessions !== undefined ? { estimatedPomodoros: estimatedSessions } : {}) },
-          ["description", "dueDate", "estimatedPomodoros", "courseId", "bucket", "kind", "reminderLeadDays", "maxChunkMinutes", "splittable", "fixedTime"]
+          ["description", "dueDate", "estimatedPomodoros", "courseId", "bucket", "kind", "reminderLeadDays", "maxChunkMinutes", "splittable", "fixedTime", "expiresOn", "doneWhen"]
         );
         const patch: Partial<Task> = { ...(set as Partial<Task>), ...(status ? computeStatusPatch(task, status) : {}) };
         // `weeklyTargetDay: undefined` is the shared clear-field rule (lib/patches.ts), the app's own way to clear it.
@@ -194,30 +208,32 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
           result: compact({ updated: taskView(after, { full: true }), note }),
           changes: [{ targetType: "task", targetId: id, title: after.title, ...diff(task, after, keys) }]
         };
-      })
+      }, actor)
   );
 
   server.registerTool(
     "complete_task",
     {
       title: "Complete a task",
-      description: "Marks a task done, remembering its previous status so reopening restores it. Its unstarted future sittings are taken off the plan, as in the app; the result lists them.",
-      inputSchema: z.object({ id: z.string(), idempotencyKey }),
+      description: "Marks a task done, remembering its previous status so reopening restores it. Its unstarted future sittings are taken off the plan, as in the app; the result lists them. outcome: what finishing produced (a note or a link). Only the person completes: refused with as: \"butler\".",
+      inputSchema: z.object({ id: z.string(), outcome: z.string().max(1000).optional(), as: actorInput, idempotencyKey }),
       annotations: WRITE,
       scopeChallenge: needsWrite
     },
-    async ({ id, idempotencyKey: key }) =>
+    async ({ id, outcome, as: actor, idempotencyKey: key }) =>
       runWrite(ctx, "complete_task", key, async () => {
+        const never = butlerNever(actor, "mark anything complete: that is the person's decision");
+        if (never) return fail(never);
         const task = await ctx.get<Task>("tasks", id);
         if (!task) return fail(`No task with id ${id}.`);
         if (task.status === "done") return { result: { unchanged: `"${task.title}" is already done.` }, changes: [] };
-        const patch = computeStatusPatch(task, "done");
+        const patch: Partial<Task> = { ...computeStatusPatch(task, "done"), ...(outcome?.trim() ? { outcome: outcome.trim() } : {}) };
         await writes.updateTask(ctx.uid, id, patch);
         const after = (await ctx.get<Task>("tasks", id))!;
         const release = await releaseFinishedWork(ctx, { kind: "task", id });
         return {
           result: compact({ completed: taskView(after), sittingsRemoved: release.released, calendar: release.calendar }),
-          changes: [{ targetType: "task", targetId: id, title: after.title, ...diff(task, after, ["status", "completedAt", "previousStatus"]) }, ...release.changes]
+          changes: [{ targetType: "task", targetId: id, title: after.title, ...diff(task, after, ["status", "completedAt", "previousStatus", "outcome", "dismissedAt"]) }, ...release.changes]
         };
       })
   );
@@ -226,20 +242,98 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
     "reopen_task",
     {
       title: "Reopen a task",
-      description: "Reopens a done task, back to the status it had before it was finished. Sittings removed when it was finished don't come back; weekly planning proposes what's owed.",
-      inputSchema: z.object({ id: z.string(), idempotencyKey }),
+      description: "Reopens a done or dismissed task, back to the status it had before. Sittings removed when it was finished don't come back; weekly planning proposes what's owed. An expired task comes back by moving its expiresOn (update_task).",
+      inputSchema: z.object({ id: z.string(), as: actorInput, idempotencyKey }),
       annotations: WRITE,
       scopeChallenge: needsWrite
     },
-    async ({ id, idempotencyKey: key }) =>
+    async ({ id, as: actor, idempotencyKey: key }) =>
       runWrite(ctx, "reopen_task", key, async () => {
         const task = await ctx.get<Task>("tasks", id);
         if (!task) return fail(`No task with id ${id}.`);
-        if (task.status !== "done") return { result: { unchanged: `"${task.title}" isn't done.` }, changes: [] };
+        const notButlers = butlerRefusal(actor, task, `"${task.title}"`);
+        if (notButlers) return fail(notButlers);
+        if (task.status !== "done" && task.dismissedAt) {
+          await writes.updateTask(ctx.uid, id, { dismissedAt: undefined, dismissReason: undefined });
+          const restored = (await ctx.get<Task>("tasks", id))!;
+          return { result: { reopened: taskView(restored, { todayKey: (await ctx.frame()).today }) }, changes: [{ targetType: "task", targetId: id, title: restored.title, ...diff(task, restored, ["dismissedAt", "dismissReason"]) }] };
+        }
+        if (task.status !== "done") return { result: { unchanged: `"${task.title}" isn't done or dismissed.` }, changes: [] };
         await writes.updateTask(ctx.uid, id, computeStatusPatch(task, "todo"));
         const after = (await ctx.get<Task>("tasks", id))!;
         return { result: { reopened: taskView(after) }, changes: [{ targetType: "task", targetId: id, title: after.title, ...diff(task, after, ["status", "completedAt"]) }] };
-      })
+      }, actor)
+  );
+
+  server.registerTool(
+    "dismiss_task",
+    {
+      title: "Let a task go",
+      description:
+        "Dismisses a task without completing it: it leaves every open list, overdue count, planning offer and the calendar, is not counted as done or as a miss, and stays visible in list_tasks(status: \"dismissed\" or \"all\"). Its unstarted future sittings are taken off the plan; the result lists them. Butler (as: \"butler\") may dismiss only its own tasks. reopen_task brings it back.",
+      inputSchema: z.object({ id: z.string(), reason: z.string().max(300).optional(), as: actorInput, idempotencyKey }),
+      annotations: WRITE,
+      scopeChallenge: needsWrite
+    },
+    async ({ id, reason, as: actor, idempotencyKey: key }) =>
+      runWrite(
+        ctx,
+        "dismiss_task",
+        key,
+        async () => {
+          const task = await ctx.get<Task>("tasks", id);
+          if (!task) return fail(`No task with id ${id}.`);
+          const notButlers = butlerRefusal(actor, task, `"${task.title}"`);
+          if (notButlers) return fail(notButlers);
+          if (task.status === "done") return fail(`"${task.title}" is done; there's nothing to dismiss.`);
+          if (task.dismissedAt) return { result: { unchanged: `"${task.title}" was already dismissed.` }, changes: [] };
+          await writes.updateTask(ctx.uid, id, { dismissedAt: new Date().toISOString(), ...(reason?.trim() ? { dismissReason: reason.trim() } : {}) });
+          const after = (await ctx.get<Task>("tasks", id))!;
+          const release = await releaseFinishedWork(ctx, { kind: "task", id });
+          return {
+            result: compact({ dismissed: taskView(after, { todayKey: (await ctx.frame()).today }), sittingsRemoved: release.released, calendar: release.calendar }),
+            changes: [{ targetType: "task", targetId: id, title: after.title, ...diff(task, after, ["dismissedAt", "dismissReason"]) }, ...release.changes]
+          };
+        },
+        actor
+      )
+  );
+
+  // ---- plan/21 F7: the day's written brief ----
+  server.registerTool(
+    "set_day_brief",
+    {
+      title: "Write the day's brief",
+      description:
+        "Sets the written brief shown at the top of Today for a date (today or later): Markdown with headings, lists, bold/italic, code and links (http/https links are clickable). Separate from the morning summary the app builds itself. Pass markdown: null (or \"\") to clear it. Butler (as: \"butler\") may replace only a brief Butler wrote.",
+      inputSchema: z.object({ date: dateKey, markdown: z.string().max(20_000).nullable(), as: actorInput, idempotencyKey }),
+      annotations: WRITE,
+      scopeChallenge: needsWrite
+    },
+    async ({ date, markdown, as: actor, idempotencyKey: key }) =>
+      runWrite(
+        ctx,
+        "set_day_brief",
+        key,
+        async () => {
+          const frame = await ctx.frame();
+          if (date < frame.today) return fail("That date has passed; a brief is for today or later.");
+          const day = await ctx.get<Day>("days", date);
+          const before = day?.dayBrief ?? null;
+          const notButlers = butlerRefusal(actor, before, `The brief for ${date}`);
+          if (notButlers) return fail(notButlers);
+          const at = new Date().toISOString();
+          const text = markdown?.trim() ?? "";
+          const after = text ? { markdown: text, source: actor ?? "user", updatedAt: at } : null;
+          await userCol(ctx.uid, "days").doc(date).set({ date, dayBrief: after ?? FieldValue.delete(), updatedAt: at }, { merge: true });
+          ctx.meter.writes += 1;
+          return {
+            result: compact({ date, brief: after ? `${text.length} characters, shown on Today.` : "cleared" }),
+            changes: [{ targetType: "day", targetId: date, title: "Day brief", before: { dayBrief: before ? `${before.markdown.slice(0, 200)}` : null }, after: { dayBrief: after ? text.slice(0, 200) : null } }]
+          };
+        },
+        actor
+      )
   );
 
   // ---- papers ----

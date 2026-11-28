@@ -6,6 +6,7 @@ import { todayKey } from "@/lib/dates";
 import { overdueMilestones } from "@/lib/goals";
 import { derivePaperStatus } from "@/lib/papers";
 import type { RevisionItem } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
 
 async function fetchDueRevisionCount(uid: string, today: string): Promise<number> {
   const snapshot = await adminDb()
@@ -55,7 +56,7 @@ export async function evaluateAndSaveAlerts(uid: string): Promise<TriageAlertDra
   }));
 
   const externalTasksDueSoon = tasks
-    .filter((task) => task.kind === "external" && task.status !== "done" && task.dueDate)
+    .filter((task) => task.kind === "external" && isOpenTask(task, today) && task.dueDate)
     .map((task) => ({
       id: task.id,
       title: task.title,

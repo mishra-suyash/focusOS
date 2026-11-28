@@ -11,6 +11,8 @@ import { taskBucketLabels, taskBuckets } from "@/lib/options";
 import { isLockedSlot, minutesFromTime, minutesToTime, REST_SLOT_TYPES, slotTypeLabels, userSelectableSlotTypes } from "@/lib/schedule";
 import { categoryForSlotType, MINUTES_PER_DAY, newOverlap } from "@/lib/timeline";
 import type { Checkpoint, Course, Goal, Paper, ScheduleSlot, ScheduleSlotType, Task } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
+import { todayKey } from "@/lib/dates";
 
 /**
  * plan/05.FocusOS-v2-Plan-Day-Timeline.md §4.3 — opens for whichever block is selected in TimeGrid.
@@ -57,7 +59,7 @@ export function BlockInspector({
   autoFocusTitle?: boolean;
 }) {
   const selectedTaskIds = new Set(slot.assignedTaskIds ?? []);
-  const openTasks = tasks.filter((task) => task.status !== "done");
+  const openTasks = tasks.filter((task) => isOpenTask(task, todayKey()));
   const titleRef = useRef<HTMLInputElement>(null);
   const [timeError, setTimeError] = useState<string | null>(null);
   const isLocked = isLockedSlot(slot);

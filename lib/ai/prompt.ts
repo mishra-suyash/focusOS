@@ -2,6 +2,8 @@ import { averageFocusRating, completionRate, focusedMinutesByCategory, todayMetr
 import type { InsightData } from "@/lib/admin-firestore";
 import type { InsightDailyOutput } from "@/lib/ai/schemas";
 import { derivePaperStatus, isActivePaper } from "@/lib/papers";
+import { isOpenTask } from "@/lib/tasks";
+import { todayKey } from "@/lib/dates";
 
 export function buildInsightPrompt({ tasks, sessions, days, papers, checkpoints }: InsightData) {
   const metrics = todayMetrics(tasks, sessions);
@@ -11,7 +13,7 @@ export function buildInsightPrompt({ tasks, sessions, days, papers, checkpoints 
   const avgFocus = averageFocusRating(days);
 
   const openHighPriorityTasks = tasks
-    .filter((task) => task.status !== "done" && task.priority === "high")
+    .filter((task) => isOpenTask(task, todayKey()) && task.priority === "high")
     .map((task) => `- ${task.title}${task.dueDate ? ` (due ${task.dueDate})` : ""}`)
     .join("\n");
 
@@ -71,7 +73,7 @@ export function buildInsightFallback({ tasks, sessions, checkpoints, papers }: I
     .sort((a, b) => (a.dueAt < b.dueAt ? -1 : 1))[0];
   if (urgentCheckpoint) suggestions.push(`Next checkpoint: ${urgentCheckpoint.title} (due ${urgentCheckpoint.dueAt})`);
 
-  const topTask = tasks.find((task) => task.status !== "done" && task.priority === "high");
+  const topTask = tasks.find((task) => isOpenTask(task, todayKey()) && task.priority === "high");
   if (topTask) suggestions.push(`Highest-priority open task: ${topTask.title}`);
 
   const readingPaper = papers.find((paper) => derivePaperStatus(paper) === "reading");

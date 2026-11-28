@@ -13,6 +13,7 @@ import { EmptyState, focusSection } from "@/components/empty-state";
 import { InfoHint } from "@/components/info-hint";
 import { ModuleGate } from "@/components/module-gate";
 import { SectionHeader } from "@/components/section-header";
+import { isOpenTask } from "@/lib/tasks";
 import { useAuth } from "@/components/auth-provider";
 import { useReleaseSittings } from "@/hooks/use-release-sittings";
 import { useUserCollection } from "@/hooks/use-user-collection";
@@ -185,7 +186,7 @@ function CoursesPageContent() {
                       courseTasks={tasks.filter((item) => item.courseId === course.id)}
                       sessions={sessions}
                       schedules={schedules}
-                      openTasks={tasks.filter((item) => item.courseId === course.id && item.status !== "done")}
+                      openTasks={tasks.filter((item) => item.courseId === course.id && isOpenTask(item, todayKey()))}
                       linkedGoals={goals.filter((item) => item.linked.courseIds.includes(course.id))}
                     />
                   ))}

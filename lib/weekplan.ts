@@ -1,5 +1,5 @@
 import { getDay, parseISO } from "date-fns";
-import { sessionSlotDayKey } from "@/lib/dates";
+import { sessionSlotDayKey, todayKey } from "@/lib/dates";
 import { minutesFromTime, minutesToTime } from "@/lib/schedule";
 import type { ReadingHabit, ScheduleSlot, ScheduleSlotType, SlotObjectiveRef, TaskBucket, UserSettings } from "@/types";
 
@@ -852,7 +852,7 @@ export function sittingsOfFinishedWork(params: ReleaseClock & { schedules: { dat
 
 /** The state of the work a block can be tied to. */
 export interface WorkState {
-  tasks: { id: string; status: string }[];
+  tasks: { id: string; status: string; dismissedAt?: string; expiresOn?: string }[];
   courses: { id: string; status?: string }[];
   checkpoints: { id: string; status: string }[];
   goals: { id: string; status: string; milestones: { id: string; done: boolean }[] }[];
@@ -879,7 +879,8 @@ export function isTiedToFinishedWork(slot: ScheduleSlot, work: WorkState): boole
   const taskId = slot.assignedTaskIds?.length === 1 ? slot.assignedTaskIds[0] : slot.chunk?.groupId.match(/^task:([^:]+):/)?.[1];
   if (taskId) {
     const task = work.tasks.find((item) => item.id === taskId);
-    if (!task || task.status === "done") return true;
+    // plan/21 F2 — a dismissed or expired task is over too: its sittings go like a done one's.
+    if (!task || task.status === "done" || task.dismissedAt || (task.expiresOn && task.expiresOn < todayKey())) return true;
   }
   if (slot.courseId) {
     const course = work.courses.find((item) => item.id === slot.courseId);

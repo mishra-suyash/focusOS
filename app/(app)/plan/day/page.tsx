@@ -50,10 +50,12 @@ import { commitmentSlotsForDate, withCommitments } from "@/lib/recurring-tasks";
 import { DEFAULT_ROUTINE_BLOCKS, routineSlotsForDate } from "@/lib/routine";
 import { isBreakMode } from "@/lib/terms";
 import { DEFAULT_MAX_CHUNK_MINUTES, isShiftableSlot, nearestFreeGap, rangeOverlapsSlots, replaceWithTemplate, sittingBounds, splitLongBlocks } from "@/lib/timeline";
-import { friendlyDate, scheduleDayKey } from "@/lib/dates";
+import { friendlyDate, scheduleDayKey, todayKey } from "@/lib/dates";
 import { weeklyPlanningSlotForDate } from "@/lib/weekplan";
 import type { DayTemplatePayload, PublicCatalog } from "@/lib/templates/schema";
 import type { Course, DailySchedule, DayTemplate, Goal, Paper, RecurringTaskTemplate, ScheduleSlot, ScheduleSlotType, Task, Term } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
+import { BlockProposalsCard } from "@/components/block-proposals-card";
 
 type CatalogDayEntry = PublicCatalog["templates"][number] & { payload: DayTemplatePayload };
 
@@ -304,6 +306,8 @@ function DayPlannerContent() {
             </section>
           </aside>
         ) : null}
+        {/* plan/21 F1 — suggestions for this date: not on the timeline below until accepted. */}
+        <BlockProposalsCard dateKey={dateKey} daySaved={Boolean(schedule)} fixedSlots={wantedLockedSlots} />
         <section className="card p-5">
           <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -503,7 +507,7 @@ function SlotEditor({
           <div>
             <p className="label mb-2">Assigned tasks</p>
             <div className="grid max-h-44 gap-2 overflow-auto rounded-md bg-ink-50 p-3 dark:bg-ink-800 sm:grid-cols-2">
-              {tasks.filter((task) => task.status !== "done").map((task) => (
+              {tasks.filter((task) => isOpenTask(task, todayKey())).map((task) => (
                 <label key={task.id} className="flex items-start gap-2 text-sm">
                   <input
                     className="mt-1"
@@ -519,7 +523,7 @@ function SlotEditor({
                   <span>{task.title}</span>
                 </label>
               ))}
-              {tasks.filter((task) => task.status !== "done").length === 0 ? <p className="text-sm text-ink-500">No open tasks to assign.</p> : null}
+              {tasks.filter((task) => isOpenTask(task, todayKey())).length === 0 ? <p className="text-sm text-ink-500">No open tasks to assign.</p> : null}
             </div>
           </div>
         </MoreOptions>

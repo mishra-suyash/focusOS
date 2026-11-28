@@ -54,6 +54,14 @@ Workload, catch-up hours, the on-track streak, the day score, "sessions left" on
 - Past blocks read as completed, partial (under 60% covered) or missed (no focus time). A missed or started block can't be moved: reschedule_block puts its work at a new time (today or a later date) and marks the original rescheduled, so it leaves Workload and the day score; skip_block marks it skipped (out of Workload's planned minutes, still counted in the day score). A pass closed without its minimum output reads "done (thin)"; in the app a Skim that continues needs a contribution and a grasped Read 3 key points.
 - An open reading sitting (readingHabit) shows nextUp: the paper pass it would start with now. Link a paper to a goal with update_paper goalId so its reading counts toward that goal (list_goals shows linkedPapers).
 
+## Suggestions that don't become backlog (Butler)
+- propose_block suggests a block without putting it on the plan: the person sees it in the app with Accept / Dismiss. Until accepted it counts toward nothing (Workload, catch-up hours, the day score, the calendar); untaken, it lapses when its start passes and stays only as history. get_day and get_overview list proposals apart from blocks. accept_block / dismiss_block act on one for the person.
+- get_free_slots(date) gives the gaps a sitting fits in, net of routine, classes, commitments, every block and pending proposals, plus the day's planned sitting minutes and the last 7 days' average focus.
+- A task can expire (expiresOn: after that date an unfinished task reads "expired" and leaves every open list and overdue count) or be let go (dismiss_task). Neither counts as done. A hard deadline is a dueDate, never expiresOn. doneWhen says what finished looks like; complete_task takes an outcome.
+- set_day_brief writes the brief shown on Today (Markdown, links clickable).
+- Butler, the person's scheduled assistant, passes as: "butler" on every write. Its tasks and blocks are then marked source "butler" (list_tasks source, source on blocks), and such a call may change, dismiss or remove only Butler's own items. Butler never accepts proposals, completes anything, or uses apply_plan / shift_blocks. In a conversation with the person, leave as out.
+- The wrap-up asks the person about each of Butler's blocks: done, partly or not done (selfReport on the block).
+
 ## Writing
 - Only change what the person asked for. Prefer the smallest change. Say what you changed, by title, afterwards.
 - Every write is recorded in the person's activity list in Settings → Connected apps, with what it was before.

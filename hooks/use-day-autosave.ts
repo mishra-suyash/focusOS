@@ -28,7 +28,7 @@ let pushPending = false;
  * silent — a user with the integration off or disconnected just gets a fast, harmless 401/500 here,
  * and any real failure is still visible next time they open Settings or the daily cron catches it.
  */
-function triggerGoogleCalendarPush() {
+export function triggerGoogleCalendarPush() {
   if (pushInFlight) {
     pushPending = true;
     return;

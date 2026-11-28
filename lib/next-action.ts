@@ -2,6 +2,7 @@ import type { ModuleId } from "@/lib/features";
 import { minutesFromTime, minutesToTime } from "@/lib/schedule";
 import type { ShapeWindow } from "@/lib/weekplan";
 import type { Checkpoint, ScheduleSlot, Task } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
 
 export type NextActionKind = "checkpoint-prep" | "revision" | "task" | "rest" | "block" | "day-off";
 
@@ -139,7 +140,7 @@ export function pickNextAction({
     };
   }
 
-  const openTasks = tasks.filter((task) => task.status !== "done");
+  const openTasks = tasks.filter((task) => isOpenTask(task, todayKey));
   const priorityTask = openTasks
     .filter((task) => task.priority === "high" && task.dueDate && task.dueDate <= weekEndKey)
     .sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : 1))[0];

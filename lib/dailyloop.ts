@@ -1,6 +1,7 @@
 import { upcomingMilestones } from "@/lib/goals";
 import { DEFAULT_MAX_REVISION_MINUTES_PER_DAY, DEFAULT_MAX_REVISIONS_PER_DAY, MINUTES_PER_REVISION, estimatedReviewMinutes } from "@/lib/revision";
 import type { Checkpoint, Goal, MorningBrief, Paper, ProposedSlot, ProposedTask, ScheduleSlot, Task } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
 
 const DEFAULT_WORK_MINUTES = 25;
 
@@ -77,7 +78,7 @@ export function buildMorningBrief(inputs: MorningBriefInputs): MorningBrief {
   }));
 
   const externalTasksInWindow = inputs.externalTasks
-    .filter((t) => t.kind === "external" && t.status !== "done" && t.dueDate)
+    .filter((t) => t.kind === "external" && isOpenTask(t, inputs.todayKey) && t.dueDate)
     .filter((t) => {
       const daysUntil = daysBetween(t.dueDate!, inputs.todayKey);
       const leadDays = t.reminderLeadDays ?? [7, 2, 0];
@@ -122,7 +123,7 @@ export function buildProposedTasks(inputs: ProposedTasksInputs): ProposedTask[] 
   }
 
   const sortedTasks = [...inputs.dueTasks]
-    .filter((t) => t.status !== "done")
+    .filter((t) => isOpenTask(t, inputs.todayKey))
     .sort((a, b) => (a.dueDate ?? "9999") < (b.dueDate ?? "9999") ? -1 : 1)
     .slice(0, 5);
   for (const task of sortedTasks) {

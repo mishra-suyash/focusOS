@@ -8,11 +8,14 @@ import { DEFAULT_MAX_CHUNK_MINUTES, taskBlockMinutes } from "@/lib/timeline";
 import { loggedMinutesForTask } from "@/lib/tracking";
 import type { Course, PomodoroSession, Task, TaskStatus } from "@/types";
 import { clsx } from "clsx";
+import { taskState } from "@/lib/tasks";
 
 export function TaskList({
   tasks,
   onStatus,
   onDelete,
+  onRestore,
+  onDismiss,
   empty = "No tasks here yet.",
   courses = [],
   sessions,
@@ -21,6 +24,10 @@ export function TaskList({
   tasks: Task[];
   onStatus: (task: Task, status: TaskStatus) => Promise<void>;
   onDelete?: (task: Task) => Promise<void>;
+  /** plan/21 F2 — brings a dismissed task back (clears `dismissedAt`). Absent = no Restore button. */
+  onRestore?: (task: Task) => Promise<void>;
+  /** plan/21 F2 — lets an open task go without marking it done. Absent = no Dismiss button. */
+  onDismiss?: (task: Task) => Promise<void>;
   empty?: string;
   /** plan/10.FocusOS-v2-Connected-Flow-Plan.md §5.3 — resolves Task.courseId to a name/color chip. Absent tasks just show no chip, same as before this prop existed. */
   courses?: Course[];
@@ -38,6 +45,9 @@ export function TaskList({
     <div className="space-y-2">
       {tasks.map((task) => {
         const course = task.courseId ? courses.find((item) => item.id === task.courseId) : undefined;
+        // plan/21 F2 — a dismissed or expired task is kept and labelled, never shown as overdue.
+        const state = taskState(task, today);
+        const letGo = state === "dismissed" || state === "expired";
         return (
           <article key={task.id} className="rounded-md border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900">
             <div className="flex items-start gap-3">
@@ -50,7 +60,20 @@ export function TaskList({
               </button>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className={clsx("text-sm font-medium", task.status === "done" && "text-ink-400 line-through")}>{task.title}</h3>
+                  <h3 className={clsx("text-sm font-medium", task.status === "done" && "text-ink-400 line-through", letGo && "text-ink-400")}>{task.title}</h3>
+                  {letGo ? (
+                    <span
+                      className="rounded bg-ink-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-ink-600 dark:bg-ink-800 dark:text-ink-300"
+                      title={state === "dismissed" ? task.dismissReason || "Let go without being done" : `Its last useful day was ${task.expiresOn}`}
+                    >
+                      {state === "dismissed" ? "Dismissed" : "Expired"}
+                    </span>
+                  ) : null}
+                  {task.source === "butler" ? (
+                    <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:bg-violet-950 dark:text-violet-300" title="Suggested by Butler">
+                      Butler
+                    </span>
+                  ) : null}
                   <span
                     className={clsx(
                       "rounded px-1.5 py-0.5 text-[11px] font-semibold uppercase",
@@ -96,9 +119,17 @@ export function TaskList({
                   ) : null}
                 </div>
                 {task.description ? <p className="mt-1 text-sm text-ink-600 dark:text-ink-300">{task.description}</p> : null}
+                {task.doneWhen ? <p className="mt-1 text-xs text-ink-500 dark:text-ink-400">Done when: {task.doneWhen}</p> : null}
+                {task.outcome && task.status === "done" ? <p className="mt-1 text-xs text-ink-500 dark:text-ink-400">Outcome: {task.outcome}</p> : null}
                 <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink-500">
                   {task.dueDate ? <span>Due {task.dueDate}</span> : null}
-                  {task.dueDate && task.status !== "done" && task.dueDate < today ? (
+                  {task.expiresOn && state === "open" ? <span>Expires after {task.expiresOn}</span> : null}
+                  {letGo && onRestore && state === "dismissed" ? (
+                    <button className="rounded px-1.5 py-0.5 font-medium text-ink-500 hover:text-moss-700" onClick={() => onRestore(task)}>
+                      Restore
+                    </button>
+                  ) : null}
+                  {task.dueDate && state === "open" && task.dueDate < today ? (
                     <span className="rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold uppercase text-red-700 dark:bg-red-950 dark:text-red-200">Overdue</span>
                   ) : null}
                   {task.estimatedPomodoros ? (
@@ -127,6 +158,11 @@ export function TaskList({
                   >
                     In progress
                   </button>
+                  {onDismiss && state === "open" ? (
+                    <button className="rounded px-1.5 py-0.5 font-medium text-ink-500 hover:text-moss-700" onClick={() => onDismiss(task)} title="Let it go without marking it done: it leaves every open list">
+                      Dismiss
+                    </button>
+                  ) : null}
                 </div>
               </div>
               {onDelete ? (

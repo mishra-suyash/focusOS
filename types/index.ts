@@ -199,6 +199,47 @@ export interface Task {
    *  materialized as a generic 25-minute block placed wherever the search found room. When set,
    *  the planner hard-pins the block to this time and never splits it. */
   fixedTime?: { startTime: string; endTime: string; location?: string };
+  /** plan/21 F2 — the last day this task is still worth doing (a soft suggestion's shelf life). After
+   *  it, an unfinished task reads "expired" (`taskState`, lib/tasks.ts): never overdue, never offered
+   *  for planning, out of every open list. Derived from the date, never written back as a status. A
+   *  hard deadline is a `dueDate`, not this. */
+  expiresOn?: string;
+  /** plan/21 F2 — set when the task was let go without being done (`dismiss_task`): out of every open
+   *  list like a done task, but not counted as done. Cleared by reopening. `status` is left as it was. */
+  dismissedAt?: string;
+  dismissReason?: string;
+  /** plan/21 F5 — what finished looks like ("CSV of 3 runs × 10 turns"). */
+  doneWhen?: string;
+  /** plan/21 F5 — what finishing produced (a note or a link), given when it's completed. */
+  outcome?: string;
+  /** plan/21 F3 — who created it. Absent = the person. Set at creation and never changed. */
+  source?: ItemSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** plan/21 F3 — who created a task, block or proposal. Absent everywhere means the person. */
+export type ItemSource = "user" | "butler";
+
+/**
+ * plan/21 F1 — a block suggested for a day but not on its plan: `users/{uid}/blockProposals/{id}`.
+ * Kept out of `dailySchedules` on purpose: nothing that reads a day's slots (the day score, Workload,
+ * catch-up hours, the calendar push, the planner's minute accounting, the wrap-up, Up next) can see
+ * it, and proposing for a date never creates that date's schedule document (Start day only applies
+ * the default template to a date that has none). Accepting copies `slot` onto the day with the
+ * proposal's id as its slot id. A pending proposal whose time has passed reads "declined"
+ * (`proposalState`, lib/proposals.ts); nothing deletes it, so it stays as history.
+ */
+export interface BlockProposal {
+  id: string;
+  dateKey: string;
+  slot: ScheduleSlot;
+  reason: string;
+  source: ItemSource;
+  status: "pending" | "accepted" | "declined";
+  /** Why it was declined, when someone said (dismiss_block's reason). */
+  declineReason?: string;
+  decidedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -300,6 +341,11 @@ export interface ScheduleSlot {
    *  required minutes, the planner's minute accounting and the calendar push. A plain skip has no
    *  `rescheduledTo` and still counts against the day score. */
   rescheduledTo?: { dateKey: string; slotId: string };
+  /** plan/21 F3 — who placed it. Absent = the person (or the planner acting for them). */
+  source?: ItemSource;
+  /** plan/21 F8 — the person's own answer in the wrap-up: did this block's work get done? Asked of
+   *  Butler's blocks, so Butler reads an explicit answer instead of inferring it from focus minutes. */
+  selfReport?: { outcome: "done" | "partly" | "not_done"; at: string };
   /** plan/17 §7.3 — this sitting's time was set by hand (a drag or typed time in weekly planning)
    *  before it was accepted. "Keep my moves" re-offers it at the same time when a replan releases it. */
   placedByUser?: boolean;
@@ -933,6 +979,9 @@ export interface Day {
   review?: DayReview;
   loadIndex?: LoadIndexSnapshot;
   brief?: MorningBrief;
+  /** plan/21 F7 — a written brief for the day (Markdown), set from chat (`set_day_brief`) and shown on
+   *  Today. Separate from `brief`, which is the morning cron's structured summary. */
+  dayBrief?: { markdown: string; source: ItemSource; updatedAt: string };
   rollup?: EveningRollup;
   /** plan/15 §4 — this date is a day off, marked in advance or reported after the fact. Absent
    *  (the default, same convention every other optional `Day` field uses) means an ordinary day.

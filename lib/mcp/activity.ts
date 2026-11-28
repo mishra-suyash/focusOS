@@ -10,11 +10,12 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { userCol, removeSittings } from "@/lib/admin-writes";
 import { getConnection, previewGoogleCalendarPush, runGoogleCalendarPush, type PushOutcome } from "@/lib/google-calendar-admin";
 import { compact, fail, ok, type ToolContext } from "@/lib/mcp/context";
 import { sittingsOfFinishedWork, type FinishedWork } from "@/lib/weekplan";
-import type { DailySchedule, PomodoroSession, ScheduleSlot } from "@/types";
+import type { DailySchedule, ItemSource, PomodoroSession, ScheduleSlot } from "@/types";
 
 export interface ActivityChange {
   targetType: string;
@@ -48,7 +49,7 @@ function activityId(tool: string, key: string) {
   return `idem_${createHash("sha256").update(`${tool}:${key}`).digest("hex").slice(0, 40)}`;
 }
 
-export async function runWrite(ctx: ToolContext, tool: string, idempotencyKey: string | undefined, write: () => Promise<WriteOutcome | CallToolResult>): Promise<CallToolResult> {
+export async function runWrite(ctx: ToolContext, tool: string, idempotencyKey: string | undefined, write: () => Promise<WriteOutcome | CallToolResult>, actor?: ItemSource): Promise<CallToolResult> {
   if (!ctx.caller.scopes.includes("write")) {
     return fail("This connection can only read. Reconnect FocusLab and allow \"Make changes\" to let Claude edit.");
   }
@@ -64,7 +65,8 @@ export async function runWrite(ctx: ToolContext, tool: string, idempotencyKey: s
   const at = new Date().toISOString();
   const entries = outcome.changes.length > 0 ? outcome.changes : [{ targetType: "none", targetId: "" }];
   const [first, ...rest] = entries;
-  const base = { at, tool, clientId: ctx.caller.clientId, clientName: ctx.caller.clientName, tokenKind: ctx.caller.tokenKind };
+  // plan/21 F3 — a call made as Butler is recorded as such, so Connected apps tells its writes apart.
+  const base = { at, tool, clientId: ctx.caller.clientId, clientName: ctx.caller.clientName, tokenKind: ctx.caller.tokenKind, ...(actor === "butler" ? { actingAs: "butler" } : {}) };
   await docRef.set({ ...base, ...first, ...(idempotencyKey ? { idempotencyKey, result: JSON.stringify(outcome.result) } : {}), ...(rest.length > 0 ? { more: rest } : {}) });
   ctx.meter.writes += 1;
   return ok(outcome.result);
@@ -148,4 +150,25 @@ export async function releaseFinishedWork(ctx: ToolContext, work: FinishedWork) 
     after: null
   }));
   return { released: list, calendar, changes };
+}
+
+/**
+ * plan/21 F3 — the Butler boundary. Butler says it is Butler (`as: "butler"`) on every write; such a
+ * call may create its own items and change, dismiss or remove only items it created. It never accepts
+ * a proposal or completes anything: those are the person's calls. A call without `as` is the person's.
+ * This is on trust (the connection is shared), so it guards against Butler's mistakes, not against a
+ * caller that leaves the flag off.
+ */
+export const actorInput = z
+  .enum(["user", "butler"])
+  .optional()
+  .describe('Who is acting. Butler, the scheduled assistant, passes "butler" on every write; in a conversation with the person leave it out.');
+
+export function butlerRefusal(actor: ItemSource | undefined, target: { source?: ItemSource } | null | undefined, what: string): string | null {
+  if (actor !== "butler" || !target) return null;
+  return target.source === "butler" ? null : `${what} was made by the person, not Butler; Butler may only change, dismiss or remove its own items.`;
+}
+
+export function butlerNever(actor: ItemSource | undefined, action: string): string | null {
+  return actor === "butler" ? `Butler can't ${action}.` : null;
 }

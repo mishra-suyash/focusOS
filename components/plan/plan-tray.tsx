@@ -33,6 +33,7 @@ import {
 } from "@/lib/timeline";
 import { BUILTIN_DAY_TEMPLATES, materializeBuiltinDayTemplate, type BuiltinDayTemplate } from "@/lib/templates/builtin";
 import type { Course, DayTemplate, Goal, Priority, RecurringTaskTemplate, ScheduleSlot, Task } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
 
 const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
 
@@ -41,7 +42,7 @@ const PRIORITY_RANK: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
 function relevantTasks(tasks: Task[], courses: Pick<Course, "id" | "status">[], recurringTemplates: RecurringTaskTemplate[]): Task[] {
   const weekAhead = addDaysToKey(todayKey(), 7);
   return plannableTasks(tasks, courses)
-    .filter((task) => task.status !== "done")
+    .filter((task) => isOpenTask(task, todayKey()))
     // A TA meeting's occurrence is already a locked block at its own time on its day — dragging it
     // in as a task would make a generic-length duplicate wherever it was dropped.
     .filter((task) => !isFixedCommitmentOccurrence(task, recurringTemplates))

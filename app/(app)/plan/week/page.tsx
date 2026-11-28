@@ -10,6 +10,7 @@ import { ModuleGate } from "@/components/module-gate";
 import { SectionHeader } from "@/components/section-header";
 import { ProposalInspector, WeekGrid, type WeekGridPlacement } from "@/components/plan/week-grid";
 import { TypedTimeInput } from "@/components/plan/typed-time-input";
+import { isOpenTask } from "@/lib/tasks";
 import { useAuth } from "@/components/auth-provider";
 import { useCourseCheckpoints } from "@/hooks/use-course-checkpoints";
 import { useFeatures } from "@/hooks/use-features";
@@ -30,7 +31,7 @@ import {
   type PlanningCutoff
 } from "@/lib/courses";
 import { syncRevisionTemplate } from "@/lib/courses-sync";
-import { addDaysToKey, dateKeyOfIso, scheduleDayKey, sessionSlotDayKey, weekDates, weekStartKey } from "@/lib/dates";
+import { addDaysToKey, dateKeyOfIso, scheduleDayKey, sessionSlotDayKey, todayKey, weekDates, weekStartKey } from "@/lib/dates";
 import { clearDayOff, fetchCourseClassLogs, saveDailySchedule, saveWeeklyReviewFields, setDayOff, updateCourse, updateGoal, updatePaper, updateTask } from "@/lib/firestore";
 import { isGoalActiveForDate } from "@/lib/goals";
 import { computeDebtHours, computeLoadIndexStreak, daysSinceCatchUpClear, loadIndexBand, loadIndexBandLabels, loadIndexBandStyles } from "@/lib/loadindex";
@@ -609,6 +610,8 @@ function PlanWeekContent() {
 
     let taskEstimates = 0;
     for (const task of bucketTasksDue(course.id, bucket)) {
+      // plan/21 F2 — a dismissed or expired task was let go: it isn't placed work and isn't proposed.
+      if (task.status !== "done" && !isOpenTask(task, todayK)) continue;
       const estimate = taskBlockMinutes(task, workMinutes);
       taskEstimates += estimate;
       if (task.status === "done") {
@@ -780,7 +783,7 @@ function PlanWeekContent() {
   // time was on the calendar, and proposing it would pin a duplicate onto the meeting's own slot.
   const backlogTasks = plannableTasks(
     tasks.filter(
-      (task) => task.status !== "done" && (!task.dueDate || task.dueDate < weekStart) && !isFixedCommitmentOccurrence(task, recurringTemplates)
+      (task) => isOpenTask(task, todayK) && (!task.dueDate || task.dueDate < weekStart) && !isFixedCommitmentOccurrence(task, recurringTemplates)
     ),
     courses
   );
@@ -931,7 +934,7 @@ function PlanWeekContent() {
   // same double-offer this section was rebuilt to remove.
   const upcomingFrom = todayK > weekStart ? todayK : weekStart;
   for (const task of plannableTasks(tasks, courses)) {
-    if (task.status === "done" || !task.dueDate || task.dueDate < upcomingFrom || task.dueDate > horizonEnd) continue;
+    if (!isOpenTask(task, todayK) || !task.dueDate || task.dueDate < upcomingFrom || task.dueDate > horizonEnd) continue;
     // A fixed commitment's occurrence is already on its day at its time (step 2, and locked on the
     // grid) — offering it here would add a second, generic-length copy at whatever time is picked.
     if (isFixedCommitmentOccurrence(task, recurringTemplates)) {
@@ -1725,7 +1728,7 @@ function PlanWeekContent() {
   }
   const priorReplans = priorReview?.plan?.revisions?.length ?? 0;
 
-  const overdueOpenTasks = tasks.filter((task) => task.status !== "done" && task.dueDate && priorWeekDateKeys.includes(task.dueDate));
+  const overdueOpenTasks = tasks.filter((task) => isOpenTask(task, todayKey()) && task.dueDate && priorWeekDateKeys.includes(task.dueDate));
 
   const [wins, setWins] = useState(existingReview?.wins ?? "");
   const [missedGoals, setMissedGoals] = useState(existingReview?.missedGoals ?? "");

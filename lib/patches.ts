@@ -48,7 +48,8 @@ export function expandDotPaths(fields: Record<string, unknown>): Record<string, 
 }
 
 /** Task fields that `undefined` clears. Every other optional field passed as `undefined` is omitted. */
-const TASK_CLEARED_BY_UNDEFINED = ["completedAt", "weeklyTargetDay"] as const;
+// plan/21 — expiry, dismissal and the done-when/outcome notes are cleared the same way (Restore, reopen).
+const TASK_CLEARED_BY_UNDEFINED = ["completedAt", "weeklyTargetDay", "expiresOn", "dismissedAt", "dismissReason", "doneWhen", "outcome"] as const;
 
 /** `updateTask`'s payload: the patch, `updatedAt`, and the clear-field rule above. */
 export function taskPatch(patch: Partial<Task>, del: unknown, nowIso: string): Record<string, unknown> {

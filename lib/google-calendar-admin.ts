@@ -22,6 +22,7 @@ import {
 } from "@/lib/google-calendar";
 import { withoutUndefined } from "@/lib/patches";
 import type { Checkpoint, Course, DailySchedule, GoogleCalendarConnection, GoogleCalendarLink, RecurringTaskTemplate, ScheduleSlot, Task } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
 
 /** §13 — how far ahead of today /plan/day blocks get pushed, mirroring the recurring-tasks cron's
  * own rolling window (`addDaysToKey(today, 13)`): far enough to cover what a user has actually
@@ -256,7 +257,7 @@ async function fetchPushableTasks(uid: string): Promise<Task[]> {
   const snapshot = await adminDb().collection("users").doc(uid).collection("tasks").get();
   return snapshot.docs
     .map((item) => ({ id: item.id, ...item.data() }) as Task)
-    .filter((task) => Boolean(task.dueDate) && !task.seriesId && task.status !== "done");
+    .filter((task) => Boolean(task.dueDate) && !task.seriesId && isOpenTask(task, todayKey()));
 }
 
 /** §13 — every DailySchedule in the push window, in one range query on `dateKey` (a plain string

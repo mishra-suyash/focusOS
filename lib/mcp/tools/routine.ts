@@ -12,6 +12,7 @@
  */
 import { requireScopes, type McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { isOpenTask } from "@/lib/tasks";
 import { saveDailySchedule, userCol } from "@/lib/admin-writes";
 import { adminDb } from "@/lib/firebase-admin";
 import { generateRecurringTaskInstances } from "@/lib/admin-recurring-tasks";
@@ -437,7 +438,7 @@ export function registerRoutineTools(server: McpServer, ctx: ToolContext) {
         .flat()
         .filter(({ note }) => (note.kind === "question" || note.kind === "critique") && within(note.createdAt))
         .map(({ note, paper }) => ({ paper: cleanPaperTitle(paper), kind: note.kind, note: note.body }));
-      const open = tasks.filter((task) => task.status !== "done");
+      const open = tasks.filter((task) => isOpenTask(task, frame.today));
       return ok(
         compact({
           period: `${from} to ${to}`,

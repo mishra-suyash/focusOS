@@ -33,7 +33,8 @@
     "verify:terms": "tsx scripts/verify-terms.ts",
     "verify:patches": "tsx scripts/verify-patches.ts",
     "verify:planning-feedback": "tsx scripts/verify-planning-feedback.ts",
-    "verify:suggestions-followup": "tsx scripts/verify-suggestions-followup.ts"
+    "verify:suggestions-followup": "tsx scripts/verify-suggestions-followup.ts",
+    "verify:butler": "tsx scripts/verify-butler.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.124.0",

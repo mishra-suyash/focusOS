@@ -253,7 +253,10 @@ export function createSlot(partial: Partial<ScheduleSlot> = {}): ScheduleSlot {
     chunk: partial.chunk,
     plannedMinutes: partial.plannedMinutes,
     tentative: partial.tentative,
-    meeting: partial.meeting
+    meeting: partial.meeting,
+    // plan/21 F3/F8 — who placed it and the wrap-up's answer, which must survive a rebuild the same way.
+    source: partial.source,
+    selfReport: partial.selfReport
   };
 }
 

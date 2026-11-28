@@ -12,6 +12,8 @@ import { categories } from "@/lib/options";
 import { BUILTIN_TIMER_PRESETS } from "@/lib/templates/builtin/timer-presets";
 import type { FocusStartArgs } from "@/hooks/use-next-action";
 import type { Category, PomodoroSession, ScheduleSlot, Task } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
+import { todayKey } from "@/lib/dates";
 
 /** A view over `FocusSessionProvider` — the timer's state lives there now (so it survives
  * navigating away from whichever page mounts this), not in local state. */
@@ -58,7 +60,7 @@ export function PomodoroTimer({
     startFocus
   } = useFocusSession();
   const primary = useTimerPrimary(activeSitting, onStartSitting ?? ((_slot, args) => startFocus(args)));
-  const openTasks = tasks.filter((task) => task.status !== "done");
+  const openTasks = tasks.filter((task) => isOpenTask(task, todayKey()));
 
   const minutes = Math.floor(primary.displaySeconds / 60)
     .toString()

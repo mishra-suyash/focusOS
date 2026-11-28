@@ -17,10 +17,13 @@ import { FieldValue } from "firebase-admin/firestore";
 import { saveDailySchedule, userCol } from "@/lib/admin-writes";
 import { isFromDroppedCourse, effectiveCourseStatus } from "@/lib/courses";
 import { isScoredSitting } from "@/lib/gamify";
-import { diff, pushCalendar, runWrite, type ActivityChange, type CalendarMode } from "@/lib/mcp/activity";
+import { actorInput, butlerNever, butlerRefusal, diff, pushCalendar, runWrite, type ActivityChange, type CalendarMode } from "@/lib/mcp/activity";
 import { compact, fail, ok, type ToolContext } from "@/lib/mcp/context";
 import { dayAsOpened } from "@/lib/mcp/day";
-import { blockView, blocksView } from "@/lib/mcp/views";
+import { blockView, blocksView, proposalView } from "@/lib/mcp/views";
+import { plannedWorkOf } from "@/lib/planned-work";
+import { freeGaps, pendingProposals, proposalLapsed } from "@/lib/proposals";
+import { taskState } from "@/lib/tasks";
 import { createSlot, isFixedSlot, isLockedSlot, minutesFromTime, minutesToTime, slotDuration, sortedSlots, validateSlots } from "@/lib/schedule";
 import { cleanPaperTitle, derivePaperStatus, nextReadingPass, PASS_LABELS, readingCandidates } from "@/lib/papers";
 import { renumberSittings, sittingBounds, sittingTitle, splitIntoChunks } from "@/lib/timeline";
@@ -28,7 +31,7 @@ import { dayShapeConflict, dayShapeWindows, DEFAULT_MAX_SITTINGS_PER_DAY, DEFAUL
 import { addDaysToKey } from "@/lib/dates";
 import { getDay, parseISO } from "date-fns";
 import { sittingPlannedMinutes, sittingRemainingMinutes, slotAutoStatus, slotCoverageMinutes } from "@/lib/tracking";
-import type { Checkpoint, Course, DailySchedule, Day, Goal, Paper, PomodoroSession, ScheduleSlot, SlotObjectiveRef, Task } from "@/types";
+import type { BlockProposal, Checkpoint, Course, DailySchedule, Day, Goal, ItemSource, Paper, PomodoroSession, ScheduleSlot, SlotObjectiveRef, Task } from "@/types";
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-MM-dd");
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:mm");
@@ -90,6 +93,8 @@ interface DayEdit {
   slots: ScheduleSlot[];
   result: Record<string, unknown>;
   changes: ActivityChange[];
+  /** Runs once the day is saved (not on a dry run): a write that also lives outside the day (accepting a proposal). */
+  afterSave?: () => Promise<void>;
 }
 
 /**
@@ -148,7 +153,7 @@ async function shapeWarnings(ctx: ToolContext, edit: DayEdit) {
   return { ...capWarning, ...(warnings.length > 0 ? { dayShapeWarnings: warnings } : {}) };
 }
 
-async function scheduleWrite(ctx: ToolContext, tool: string, key: string | undefined, mode: CalendarMode | undefined, build: () => Promise<DayEdit | CallToolResult>): Promise<CallToolResult> {
+async function scheduleWrite(ctx: ToolContext, tool: string, key: string | undefined, mode: CalendarMode | undefined, build: () => Promise<DayEdit | CallToolResult>, actor?: ItemSource): Promise<CallToolResult> {
   if (mode === "dryRun") {
     const edit = await build();
     if ("content" in edit) return edit;
@@ -174,9 +179,10 @@ async function scheduleWrite(ctx: ToolContext, tool: string, key: string | undef
     edit.result = { ...edit.result, ...(await shapeWarnings(ctx, edit)) };
     const { updatedAt } = await saveDailySchedule(ctx.uid, { dateKey: edit.date, templateId: edit.day.schedule?.templateId, slots: sortedSlots(edit.slots) });
     ctx.meter.writes += 1;
+    if (edit.afterSave) await edit.afterSave();
     const calendar = await pushCalendar(ctx.uid, { mode, date: edit.date });
     return { result: compact({ ...edit.result, savedAt: updatedAt, calendar }), changes: edit.changes };
-  });
+  }, actor);
 }
 
 /** A never-planned date is built before the first edit: say so, and name what the build put there. */
@@ -284,7 +290,8 @@ async function workRefusal(ctx: ToolContext, refs: { courseId?: string; bucket?:
     for (const id of refs.taskIds) {
       const task = tasks.find((t) => t.id === id);
       if (!task) return `No task with id ${id}.`;
-      if (task.status === "done") return `"${task.title}" is already done.`;
+      const state = taskState(task, (await ctx.frame()).today);
+      if (state !== "open") return `"${task.title}" is ${state === "done" ? "already done" : state}.`;
       if (isFromDroppedCourse(task, courses)) return `"${task.title}" belongs to a dropped course.`;
     }
   }
@@ -343,7 +350,7 @@ function slotSummary(slot: ScheduleSlot) {
  * validated and warned about exactly as `scheduleWrite` does for one, nothing is saved unless every day
  * passes, and the calendar is pushed once at the end.
  */
-async function multiDayWrite(ctx: ToolContext, tool: string, key: string | undefined, mode: CalendarMode | undefined, build: () => Promise<{ edits: DayEdit[]; result: Record<string, unknown> } | CallToolResult>): Promise<CallToolResult> {
+async function multiDayWrite(ctx: ToolContext, tool: string, key: string | undefined, mode: CalendarMode | undefined, build: () => Promise<{ edits: DayEdit[]; result: Record<string, unknown> } | CallToolResult>, actor?: ItemSource): Promise<CallToolResult> {
   const prepare = async () => {
     const plan = await build();
     if ("content" in plan) return plan;
@@ -375,7 +382,13 @@ async function multiDayWrite(ctx: ToolContext, tool: string, key: string | undef
     }
     const calendar = await pushCalendar(ctx.uid, { mode, date: plan.edits.length === 1 ? plan.edits[0].date : undefined });
     return { result: compact({ ...plan.result, calendar }), changes: plan.edits.flatMap((edit) => edit.changes) };
-  });
+  }, actor);
+}
+
+/** A refusal for what Butler may never do (plan/21 F3), or null for anyone else. */
+function refuseButler(actor: ItemSource | undefined, action: string): CallToolResult | null {
+  const never = butlerNever(actor, action);
+  return never ? fail(never) : null;
 }
 
 /** Why a block that has started or passed can't be skipped or rescheduled, or null when it can. */
@@ -387,6 +400,18 @@ function pastBlockRefusal(slot: ScheduleSlot, day: DayContext): string | null {
   return null;
 }
 
+/** One date's proposals (plan/21 F1), every status. */
+async function proposalsOn(ctx: ToolContext, date: string): Promise<BlockProposal[]> {
+  const snapshot = await userCol(ctx.uid, "blockProposals").where("dateKey", "==", date).get();
+  ctx.meter.reads += Math.max(1, snapshot.size);
+  return snapshot.docs.map((doc) => ({ ...(doc.data() as BlockProposal), id: doc.id }));
+}
+
+/** Firestore rejects undefined; a block built through `createSlot` carries plenty of them. */
+function stripUndefined<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
 export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
   server.registerTool(
     "skip_block",
@@ -394,16 +419,18 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       title: "Mark a missed block skipped",
       description:
         "For a block that has started or passed (today) without being finished: marks it Skipped, as the app's wrap-up \"Skipped\" button does, so the wrap-up stops asking about it. A skipped block leaves Workload's planned minutes (the day's standing targets still apply) but still counts against the day score: the plan was missed. To do its work at another time instead, use reschedule_block. A block that hasn't started is removed with remove_block.",
-      inputSchema: z.object({ date: dateKey, slotId: z.string(), calendar: calendarMode, idempotencyKey }),
+      inputSchema: z.object({ date: dateKey, slotId: z.string(), calendar: calendarMode, as: actorInput, idempotencyKey }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, slotId, calendar, idempotencyKey: key }) =>
+    async ({ date, slotId, calendar, as: actor, idempotencyKey: key }) =>
       scheduleWrite(ctx, "skip_block", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
         const slot = day.schedule?.slots.find((s) => s.id === slotId);
         if (!slot) return fail(day.slots.some((s) => s.id === slotId) ? "That block is part of the fixed layer of the day and can't be skipped." : `No block ${slotId} on ${date}.`);
+        const notButlers = butlerRefusal(actor, slot, `"${slot.title}"`);
+        if (notButlers) return fail(notButlers);
         const refused = pastBlockRefusal(slot, day);
         if (refused) return fail(refused);
         if (slot.status === "skipped") return fail(`"${slot.title}" is already skipped.`);
@@ -416,7 +443,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           result: { skipped: slotSummary(slot), date, note: "Out of Workload's planned minutes; still counted in the day score." },
           changes: [{ targetType: "block", targetId: `${date}/${slotId}`, title: slot.title, ...diff(slot, skipped, ["status"]) }]
         };
-      })
+      }, actor)
   );
 
   server.registerTool(
@@ -425,11 +452,11 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       title: "Do a block's work at another time",
       description:
         "Moves a block's work to a new time, today or a later date (toDate). For a block that has started or passed without being finished (e.g. a missed morning sitting): a copy with the same title, type, objective, tasks, course/bucket and sitting number is placed at the new time, and the original is marked Skipped and \"rescheduled\", so it leaves Workload and the day score and the wrap-up stops asking about it (the copy carries the work). For a block that hasn't started, it is simply moved (across dates too). endTime defaults to the minutes still left on the block. The copy follows add_block's rules (sitting bounds, no overlaps, not in the past).",
-      inputSchema: z.object({ date: dateKey, slotId: z.string(), toDate: dateKey.optional().describe("Default: the same date."), startTime: clock, endTime: clock.optional(), calendar: calendarMode, idempotencyKey }),
+      inputSchema: z.object({ date: dateKey, slotId: z.string(), toDate: dateKey.optional().describe("Default: the same date."), startTime: clock, endTime: clock.optional(), calendar: calendarMode, as: actorInput, idempotencyKey }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, slotId, toDate, startTime, endTime, calendar, idempotencyKey: key }) =>
+    async ({ date, slotId, toDate, startTime, endTime, calendar, as: actor, idempotencyKey: key }) =>
       multiDayWrite(ctx, "reschedule_block", key, calendar, async () => {
         const target = toDate ?? date;
         if (target < date) return fail("A block's work can only move to the same date or a later one.");
@@ -437,6 +464,8 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         if (typeof day === "string") return fail(day);
         const slot = day.schedule?.slots.find((s) => s.id === slotId);
         if (!slot) return fail(day.slots.some((s) => s.id === slotId) ? "That block is part of the fixed layer of the day and can't be rescheduled." : `No block ${slotId} on ${date}.`);
+        const notButlers = butlerRefusal(actor, slot, `"${slot.title}"`);
+        if (notButlers) return fail(notButlers);
         const refused = pastBlockRefusal(slot, day);
         if (refused) return fail(refused);
         const untouched = editableRefusal(slot, day) === null;
@@ -479,7 +508,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           ],
           result
         };
-      })
+      }, actor)
   );
 
   server.registerTool(
@@ -488,16 +517,17 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       title: "Add a block to a day",
       description:
         "Places one block on a date (today or later, never in the past). A sitting (deep_work, reading, admin) must fit the person's sitting bounds; for longer work use add_session. Give an objective to tie the block to a paper pass, the reading habit, the revision queue, an assessment or a goal: focus time in it then counts there (title and type can then be left out). The block may not overlap anything already there. A date never planned is saved with its classes, commitments and routine first; the result lists them. Classes, commitments and calendar events can't be added here.",
-      inputSchema: z.object({ date: dateKey, ...blockFields, title: blockFields.title.optional(), type: placeable.optional(), calendar: calendarMode, idempotencyKey }),
+      inputSchema: z.object({ date: dateKey, ...blockFields, title: blockFields.title.optional(), type: placeable.optional(), calendar: calendarMode, as: actorInput, idempotencyKey }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, calendar, idempotencyKey: key, ...input }) =>
+    async ({ date, calendar, as: actor, idempotencyKey: key, ...input }) =>
       scheduleWrite(ctx, "add_block", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
         const slot = await buildBlock(ctx, day, input);
         if (typeof slot === "string") return fail(slot);
+        if (actor === "butler") slot.source = "butler";
         return {
           date,
           day,
@@ -505,7 +535,176 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           result: { added: blockView(slot, viewFor(date, day)), date, builtDay: builtDayNote(day) },
           changes: [{ targetType: "block", targetId: `${date}/${slot.id}`, title: slot.title, before: null, after: { date, startTime: slot.startTime, endTime: slot.endTime, type: slot.type, objective: slot.objectiveRef ?? null } }]
         };
+      }, actor)
+  );
+
+  // ---- plan/21 F1: proposed blocks ----
+  server.registerTool(
+    "propose_block",
+    {
+      title: "Suggest a block without adding it",
+      description:
+        "Suggests one block for a date (today or later) without putting it on the plan: the person sees it in the app with Accept / Dismiss. Until accepted it counts toward nothing: not Workload, not catch-up hours, not the day score, not the calendar. Untaken, it lapses when its start time passes and is kept only as history (status declined). Same arguments and checks as add_block (sitting bounds, live objective, not in the past, no overlap with the day's blocks or another pending proposal), plus `reason`. Proposing never saves the day's plan, so it doesn't stop Start day from applying the day's template. Use get_free_slots to find a gap.",
+      inputSchema: z.object({
+        date: dateKey,
+        ...blockFields,
+        title: blockFields.title.optional(),
+        type: placeable.optional(),
+        reason: z.string().min(1).max(300).describe("Why this, why now: shown to the person beside Accept / Dismiss."),
+        as: actorInput,
+        idempotencyKey
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      scopeChallenge: needsWrite
+    },
+    async ({ date, reason, as: actor, idempotencyKey: key, ...input }) =>
+      runWrite(
+        ctx,
+        "propose_block",
+        key,
+        async () => {
+          const day = await openDay(ctx, date);
+          if (typeof day === "string") return fail(day);
+          const slot = await buildBlock(ctx, day, input);
+          if (typeof slot === "string") return fail(slot);
+          if (actor === "butler") slot.source = "butler";
+          const clash = validateSlots([...day.slots, slot]);
+          if (clash.length > 0) return fail(`Not proposed: ${clash.join(" ")} Pick a free gap (get_free_slots).`);
+          const clock = { scheduleDay: day.scheduleDay, minute: day.minute };
+          const pending = pendingProposals(await proposalsOn(ctx, date), date, clock);
+          const overlapping = pending.find((other) => minutesFromTime(slot.startTime) < minutesFromTime(other.slot.endTime) && minutesFromTime(other.slot.startTime) < minutesFromTime(slot.endTime));
+          if (overlapping) return fail(`Not proposed: it overlaps the pending proposal "${overlapping.slot.title}" (${overlapping.slot.startTime}–${overlapping.slot.endTime}).`);
+          const at = new Date().toISOString();
+          const proposal: BlockProposal = { id: slot.id, dateKey: date, slot, reason: reason.trim(), source: actor ?? "user", status: "pending", createdAt: at, updatedAt: at };
+          await userCol(ctx.uid, "blockProposals").doc(proposal.id).set(stripUndefined(proposal));
+          ctx.meter.writes += 1;
+          return {
+            result: { proposed: proposalView(proposal, clock), note: "Not on the plan until the person accepts it." },
+            changes: [{ targetType: "proposal", targetId: `${date}/${proposal.id}`, title: slot.title, before: null, after: { date, startTime: slot.startTime, endTime: slot.endTime, status: "pending", reason: proposal.reason } }]
+          };
+        },
+        actor
+      )
+  );
+
+  server.registerTool(
+    "accept_block",
+    {
+      title: "Accept a proposed block",
+      description:
+        "Puts a pending proposal on the day as an ordinary block (same id as the proposal), so it counts like any block the person placed. Only the person accepts: refused with as: \"butler\". Refused once its start time has passed, or if the day now has something else at that time (move it first, or ask for a new proposal). A date with no saved plan is saved with its classes, commitments and routine first, as add_block does.",
+      inputSchema: z.object({ date: dateKey, proposalId: z.string(), calendar: calendarMode, as: actorInput, idempotencyKey }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      scopeChallenge: needsWrite
+    },
+    async ({ date, proposalId, calendar, as: actor, idempotencyKey: key }) =>
+      refuseButler(actor, "accept a proposal: that is the person's decision") ??
+      scheduleWrite(ctx, "accept_block", key, calendar, async () => {
+        const day = await openDay(ctx, date);
+        if (typeof day === "string") return fail(day);
+        const proposal = await ctx.get<BlockProposal>("blockProposals", proposalId);
+        if (!proposal || proposal.dateKey !== date) return fail(`No proposal ${proposalId} on ${date}.`);
+        if (proposal.status !== "pending") return fail(`"${proposal.slot.title}" was already ${proposal.status}.`);
+        if (proposalLapsed(proposal, { scheduleDay: day.scheduleDay, minute: day.minute })) return fail(`"${proposal.slot.title}" was for ${proposal.slot.startTime}, which has passed; it can't be accepted now.`);
+        if (day.slots.some((slot) => slot.id === proposal.id)) return fail(`"${proposal.slot.title}" is already on ${date}.`);
+        // Rebuilt, not copied: the objective, tasks and sitting bounds are checked as they stand now.
+        const slot = await buildBlock(ctx, day, { startTime: proposal.slot.startTime, endTime: proposal.slot.endTime }, { ...proposal.slot, status: "upcoming" });
+        if (typeof slot === "string") return fail(`Can't accept "${proposal.slot.title}": ${slot}`);
+        slot.source = proposal.source === "butler" ? "butler" : undefined;
+        return {
+          date,
+          day,
+          slots: [...day.slots, slot],
+          result: { accepted: blockView(slot, viewFor(date, day)), date, builtDay: builtDayNote(day) },
+          changes: [
+            { targetType: "proposal", targetId: `${date}/${proposal.id}`, title: proposal.slot.title, before: { status: "pending" }, after: { status: "accepted" } },
+            { targetType: "block", targetId: `${date}/${slot.id}`, title: slot.title, before: null, after: { date, startTime: slot.startTime, endTime: slot.endTime, type: slot.type, source: slot.source ?? "user" } }
+          ],
+          afterSave: async () => {
+            const at = new Date().toISOString();
+            await userCol(ctx.uid, "blockProposals").doc(proposal.id).update({ status: "accepted", decidedAt: at, updatedAt: at });
+            ctx.meter.writes += 1;
+          }
+        };
       })
+  );
+
+  server.registerTool(
+    "dismiss_block",
+    {
+      title: "Dismiss a proposed block",
+      description:
+        "Declines a pending proposal: it leaves the app's suggestions and is kept as history (status declined). Butler (as: \"butler\") may withdraw only its own proposals. An accepted proposal is a block now: use remove_block.",
+      inputSchema: z.object({ date: dateKey, proposalId: z.string(), reason: z.string().max(300).optional(), as: actorInput, idempotencyKey }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      scopeChallenge: needsWrite
+    },
+    async ({ date, proposalId, reason, as: actor, idempotencyKey: key }) =>
+      runWrite(
+        ctx,
+        "dismiss_block",
+        key,
+        async () => {
+          const proposal = await ctx.get<BlockProposal>("blockProposals", proposalId);
+          if (!proposal || proposal.dateKey !== date) return fail(`No proposal ${proposalId} on ${date}.`);
+          const notButlers = butlerRefusal(actor, proposal, `The proposal "${proposal.slot.title}"`);
+          if (notButlers) return fail(notButlers);
+          if (proposal.status === "accepted") return fail(`"${proposal.slot.title}" was accepted and is a block now; use remove_block.`);
+          if (proposal.status === "declined") return { result: { unchanged: `"${proposal.slot.title}" was already declined.` }, changes: [] };
+          const at = new Date().toISOString();
+          await userCol(ctx.uid, "blockProposals").doc(proposal.id).update(stripUndefined({ status: "declined", declineReason: reason?.trim() || undefined, decidedAt: at, updatedAt: at }));
+          ctx.meter.writes += 1;
+          return {
+            result: { dismissed: `${proposal.slot.startTime}–${proposal.slot.endTime} ${proposal.slot.title}`, date },
+            changes: [{ targetType: "proposal", targetId: `${date}/${proposal.id}`, title: proposal.slot.title, before: { status: "pending" }, after: { status: "declined", declineReason: reason ?? null } }]
+          };
+        },
+        actor
+      )
+  );
+
+  // ---- plan/21 F4: free time ----
+  server.registerTool(
+    "get_free_slots",
+    {
+      title: "Free time on a day",
+      description:
+        "The gaps on a date that a sitting fits in, net of everything on the day as the app opens it (routine such as sleep, meals and gym, classes, commitments, calendar events, every block including tentative ones) and of pending proposals. Gaps are inside the day shape's windows (labelled deep or light) when one is set, else inside the working window; on today they start from now. Each gap is at least the shortest sitting (or minMinutes) and says the longest single sitting that fits. Also: the minutes already planned as sittings that day and the last 7 days' average focus minutes, for sizing a suggestion.",
+      inputSchema: z.object({ date: dateKey.optional().describe("Default: scheduleDayKey."), minMinutes: z.number().int().min(5).max(480).optional() }),
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    },
+    async ({ date, minMinutes }) => {
+      const frame = await ctx.frame();
+      const key = date ?? frame.scheduleDay;
+      if (key < frame.scheduleDay) return fail("That date has passed.");
+      const settings = await ctx.settings();
+      const [schedule, dayDoc, sessions, papers] = await Promise.all([ctx.get<DailySchedule>("dailySchedules", key), ctx.get<Day>("days", key), ctx.list<PomodoroSession>("pomodoroSessions"), ctx.list<Paper>("papers")]);
+      const slots = await dayAsOpened(ctx, key, schedule?.slots ?? []);
+      const clock = { scheduleDay: frame.scheduleDay, minute: frame.minute };
+      const pending = pendingProposals(await proposalsOn(ctx, key), key, clock);
+      const working = settings.workingWindow ?? DEFAULT_WORKING_WINDOW;
+      const shape = dayShapeWindows(settings.dayShape);
+      const windows = shape ?? [{ start: minutesFromTime(working.startTime), end: minutesFromTime(working.endTime) }];
+      const bounds = sittingBounds(settings);
+      const gaps = freeGaps({ slots, alsoBusy: pending.map((p) => p.slot), windows, floor: key === frame.scheduleDay ? Math.ceil(frame.minute / 5) * 5 : 0, minMinutes, bounds });
+      // The 7 days before today, by the day each session counts for.
+      const lastWeek = Array.from({ length: 7 }, (_, i) => addDaysToKey(frame.today, -(i + 1)));
+      const focus = sessions.filter((s) => s.mode === "work" && lastWeek.includes(frame.sessionDay(s))).reduce((sum, s) => sum + s.minutes, 0);
+      return ok(
+        compact({
+          date: key,
+          dayOff: dayDoc?.dayOff ? `Marked as a day off${dayDoc.dayOff.reason ? `: ${dayDoc.dayOff.reason}` : ""}.` : undefined,
+          workingDay: working.daysOfWeek.includes(getDay(parseISO(key))) ? undefined : false,
+          windows: shape ? "day shape" : `working window ${working.startTime}–${working.endTime}`,
+          sittingBounds: bounds,
+          gaps,
+          freeMinutes: gaps.reduce((sum, gap) => sum + gap.minutes, 0),
+          plannedSittingMinutes: plannedWorkOf(slots, papers).minutes,
+          pendingProposals: pending.length > 0 ? pending.map((p) => `${p.slot.startTime}–${p.slot.endTime} ${p.slot.title}`) : undefined,
+          focusLast7Days: { totalMinutes: focus, averagePerDay: Math.round(focus / 7) }
+        })
+      );
+    }
   );
 
   server.registerTool(
@@ -529,17 +728,20 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         agenda: z.array(z.string().max(300)).max(30).optional().describe("For a meeting: its agenda (see get_meeting_prep)."),
         actionItems: z.array(z.string().max(300)).max(30).optional().describe("For a meeting, afterwards: what was agreed. Also create tasks for them."),
         calendar: calendarMode,
+        as: actorInput,
         idempotencyKey
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, slotId, calendar, idempotencyKey: key, objective, courseId, bucket, tentative, attendees, agenda, actionItems, ...input }) =>
+    async ({ date, slotId, calendar, as: actor, idempotencyKey: key, objective, courseId, bucket, tentative, attendees, agenda, actionItems, ...input }) =>
       scheduleWrite(ctx, "update_block", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
         const slot = day.slots.find((s) => s.id === slotId);
         if (!slot) return fail(`No block ${slotId} on ${date}.`);
+        const notButlers = butlerRefusal(actor, slot, `"${slot.title}"`);
+        if (notButlers) return fail(notButlers);
         const refused = editableRefusal(slot, day);
         if (refused) return fail(refused);
         const base: ScheduleSlot = {
@@ -563,7 +765,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           result: { updated: blockView(updated, viewFor(date, day)) },
           changes: [{ targetType: "block", targetId: `${date}/${slotId}`, title: updated.title, ...diff(slot, updated, keys) }]
         };
-      })
+      }, actor)
   );
 
   server.registerTool(
@@ -572,16 +774,18 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       title: "Move or resize a block",
       description:
         "Changes a block's start and end time on the same date. Address it by date and slotId (from get_day). A resized sitting is planned at its new length. Refused for classes, routine, calendar events and commitments, for blocks that have started, finished or have focus time on them, for times already past, and for sittings outside the sitting bounds. To move several blocks at once use shift_blocks or apply_plan.",
-      inputSchema: z.object({ date: dateKey, slotId: z.string(), startTime: clock, endTime: clock, tentative: z.boolean().optional().describe("false confirms a tentative block at the new time."), calendar: calendarMode, idempotencyKey }),
+      inputSchema: z.object({ date: dateKey, slotId: z.string(), startTime: clock, endTime: clock, tentative: z.boolean().optional().describe("false confirms a tentative block at the new time."), calendar: calendarMode, as: actorInput, idempotencyKey }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, slotId, startTime, endTime, tentative, calendar, idempotencyKey: key }) =>
+    async ({ date, slotId, startTime, endTime, tentative, calendar, as: actor, idempotencyKey: key }) =>
       scheduleWrite(ctx, "move_block", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
         const slot = day.slots.find((s) => s.id === slotId);
         if (!slot) return fail(`No block ${slotId} on ${date}.`);
+        const notButlers = butlerRefusal(actor, slot, `"${slot.title}"`);
+        if (notButlers) return fail(notButlers);
         const refused = editableRefusal(slot, day);
         if (refused) return fail(refused);
         if (minutesFromTime(endTime) <= minutesFromTime(startTime)) return fail("A block must end after it starts (blocks can't cross midnight).");
@@ -603,7 +807,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           result: { moved: blockView(moved, viewFor(date, day)), from: `${slot.startTime}–${slot.endTime}` },
           changes: [{ targetType: "block", targetId: `${date}/${slotId}`, title: slot.title, ...diff(slot, moved, ["startTime", "endTime", "plannedMinutes", "tentative"]) }]
         };
-      })
+      }, actor)
   );
 
   server.registerTool(
@@ -611,16 +815,18 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Remove a block",
       description: "Takes one block off a date, addressed by date and slotId. Same refusals as move_block: never the locked or fixed layer, never a block that has started, finished or has focus time.",
-      inputSchema: z.object({ date: dateKey, slotId: z.string(), calendar: calendarMode, idempotencyKey }),
+      inputSchema: z.object({ date: dateKey, slotId: z.string(), calendar: calendarMode, as: actorInput, idempotencyKey }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, slotId, calendar, idempotencyKey: key }) =>
+    async ({ date, slotId, calendar, as: actor, idempotencyKey: key }) =>
       scheduleWrite(ctx, "remove_block", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
         const slot = day.schedule?.slots.find((s) => s.id === slotId);
         if (!slot) return fail(day.slots.some((s) => s.id === slotId) ? "That block is part of the fixed layer of the day and can't be removed." : `No block ${slotId} on ${date}.`);
+        const notButlers = butlerRefusal(actor, slot, `"${slot.title}"`);
+        if (notButlers) return fail(notButlers);
         const refused = editableRefusal(slot, day);
         if (refused) return fail(refused);
         const remaining = day.slots.filter((s) => s.id !== slotId);
@@ -631,7 +837,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           result: { removed: { title: slot.title, startTime: slot.startTime, endTime: slot.endTime }, date, dayNow: blocksView(remaining, viewFor(date, day)).map((b) => ({ slotId: b.slotId, title: b.title, startTime: b.startTime, endTime: b.endTime })) },
           changes: [{ targetType: "block", targetId: `${date}/${slotId}`, title: slot.title, before: { date, startTime: slot.startTime, endTime: slot.endTime, type: slot.type }, after: null }]
         };
-      })
+      }, actor)
   );
 
   server.registerTool(
@@ -644,12 +850,14 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         date: dateKey,
         blocks: z.array(z.object({ slotId: z.string().optional().describe("An existing editable block to keep or change."), ...blockFields, title: blockFields.title.optional(), type: placeable.optional() })).max(40),
         calendar: calendarMode,
+        as: actorInput,
         idempotencyKey
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, blocks, calendar, idempotencyKey: key }) =>
+    async ({ date, blocks, calendar, as: actor, idempotencyKey: key }) =>
+      refuseButler(actor, "replace a day's plan (apply_plan); suggest blocks with propose_block instead") ??
       scheduleWrite(ctx, "apply_plan", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
@@ -716,11 +924,12 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       title: "Move a range of blocks together",
       description:
         "Moves every editable block that starts at or after `from` and before `to` on one date by `offsetMinutes` (negative = earlier), keeping their lengths and order. Classes, routine, calendar events, commitments and anything started or worked stay put. Refused as a whole if a moved block would land on one of them, run past midnight or start in the past: then shift a smaller range or use apply_plan.",
-      inputSchema: z.object({ date: dateKey, from: clock, to: clock.optional().describe("Default: the end of the day."), offsetMinutes: z.number().int().min(-1439).max(1439), calendar: calendarMode, idempotencyKey }),
+      inputSchema: z.object({ date: dateKey, from: clock, to: clock.optional().describe("Default: the end of the day."), offsetMinutes: z.number().int().min(-1439).max(1439), calendar: calendarMode, as: actorInput, idempotencyKey }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, from, to, offsetMinutes, calendar, idempotencyKey: key }) =>
+    async ({ date, from, to, offsetMinutes, calendar, as: actor, idempotencyKey: key }) =>
+      refuseButler(actor, "move the person's blocks (shift_blocks)") ??
       scheduleWrite(ctx, "shift_blocks", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
@@ -773,12 +982,13 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         bucket: blockFields.bucket,
         note: blockFields.note,
         calendar: calendarMode,
+        as: actorInput,
         idempotencyKey
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, start, totalMinutes, breakMinutes, calendar, idempotencyKey: key, ...input }) =>
+    async ({ date, start, totalMinutes, breakMinutes, calendar, as: actor, idempotencyKey: key, ...input }) =>
       scheduleWrite(ctx, "add_session", key, calendar, async () => {
         const day = await openDay(ctx, date);
         if (typeof day === "string") return fail(day);
@@ -788,6 +998,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         const lengths = splitIntoChunks(totalMinutes, bounds);
         const first = await buildBlock(ctx, day, { ...input, startTime: start, endTime: minutesToTime(Math.min(minutesFromTime(start) + lengths[0], 24 * 60 - 1)) });
         if (typeof first === "string") return fail(first);
+        if (actor === "butler") first.source = "butler";
         const base = first.title;
         const groupId = crypto.randomUUID();
         const placed: ScheduleSlot[] = [];
@@ -819,7 +1030,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           result: compact({ date, sittings: placed.map(slotSummary), totalMinutes, sittingBounds: bounds, builtDay: builtDayNote(day) }),
           changes: placed.map((slot) => ({ targetType: "block", targetId: `${date}/${slot.id}`, title: slot.title, before: null, after: { date, startTime: slot.startTime, endTime: slot.endTime, type: slot.type } }))
         };
-      })
+      }, actor)
   );
 
   server.registerTool(

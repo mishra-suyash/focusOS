@@ -1,6 +1,7 @@
 import { parseISO, subDays } from "date-fns";
 import { dateKeyOfIso, lastSevenDays, sessionDayKey, todayKey } from "@/lib/dates";
 import type { Category, Day, PomodoroSession, Task } from "@/types";
+import { taskState } from "@/lib/tasks";
 
 export function todayMetrics(tasks: Task[], sessions: PomodoroSession[]) {
   const today = todayKey();
@@ -60,8 +61,12 @@ export function completedTasksByDay(tasks: Task[], days: string[] = lastSevenDay
  */
 export function completionRate(tasks: Task[], days: string[] = lastSevenDays()) {
   const dateSet = new Set(days);
+  // plan/21 F2 — a task let go (dismissed) or past its shelf life (expired) wasn't failed: it leaves the rate.
+  const today = todayKey();
   const relevant = tasks.filter(
-    (task) => (task.dueDate && dateSet.has(task.dueDate)) || (task.completedAt && dateSet.has(dateKeyOfIso(task.completedAt)))
+    (task) =>
+      (taskState(task, today) === "open" || taskState(task, today) === "done") &&
+      ((task.dueDate && dateSet.has(task.dueDate)) || (task.completedAt && dateSet.has(dateKeyOfIso(task.completedAt))))
   );
   if (relevant.length === 0) return 0;
   return Math.round((relevant.filter((task) => task.status === "done").length / relevant.length) * 100);

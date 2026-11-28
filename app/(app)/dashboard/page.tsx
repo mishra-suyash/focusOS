@@ -49,6 +49,9 @@ import { createTaskBlock, nearestFreeGap, slotTypeForCategory, taskChunkPlan } f
 import { sittingRemainingMinutes } from "@/lib/tracking";
 import { isBreakMode } from "@/lib/terms";
 import type { Course, DailySchedule, Day, Goal, Paper, PomodoroSession, ScheduleSlotType, Task, Term } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
+import { BlockProposalsCard } from "@/components/block-proposals-card";
+import { DayBriefCard } from "@/components/day-brief-card";
 
 export default function DashboardPage() {
   return (
@@ -236,7 +239,8 @@ function DashboardContent() {
 
   // Today's tasks (plan §9.4/F4) — pinned tasks (the old separate "Top priorities" card) merge
   // in here as a ★, sorted first; due-today/in-progress plus anything pinned regardless of date.
-  const todaysTaskIds = new Set(tasks.filter((task) => task.dueDate === today || task.status === "in_progress").map((task) => task.id));
+  // plan/21 F2 — a dismissed or expired task isn't today's work, even if it was due today.
+  const todaysTaskIds = new Set(tasks.filter((task) => (task.dueDate === today || task.status === "in_progress") && (task.status === "done" || isOpenTask(task, today))).map((task) => task.id));
   for (const id of pinnedIds) todaysTaskIds.add(id);
   const allTodaysTasks = tasks
     .filter((task) => todaysTaskIds.has(task.id))
@@ -298,6 +302,11 @@ function DashboardContent() {
         </div>
       </div>
       <AlertsBanner />
+      {/* plan/21 F7/F1 — the day's written brief, then any suggested blocks waiting for an answer. Both
+          belong to the calendar date the clock is on (after midnight, before the day ends, that's the
+          new date Butler wrote them for). */}
+      <DayBriefCard brief={clockDayRecord?.dayBrief ?? day?.dayBrief} />
+      <BlockProposalsCard dateKey={clockDay} daySaved={Boolean(clockSchedule)} />
       <DeadlineBanner deadlines={unplannedHardDeadlines({ tasks: plannableTasks(tasks, courses), schedules: dailySchedules, todayKey: today })} onSchedule={scheduleTaskToday} />
       {(() => {
         // Mid-week goal pace: a goal with weekly hours that nothing has been planned or logged toward.

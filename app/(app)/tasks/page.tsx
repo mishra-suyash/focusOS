@@ -15,7 +15,7 @@ import { useUserSettings } from "@/hooks/use-user-settings";
 import { categories, priorities, statuses } from "@/lib/options";
 import { createRecurringTaskTemplate, createTask, deleteTask, updateTask } from "@/lib/firestore";
 import { useReleaseSittings } from "@/hooks/use-release-sittings";
-import { computeStatusPatch } from "@/lib/tasks";
+import { computeStatusPatch, taskState } from "@/lib/tasks";
 import { todayKey, weekDates, weekStartKey } from "@/lib/dates";
 import type { Category, Course, PomodoroSession, Priority, RecurringTaskTemplate, Task, TaskStatus } from "@/types";
 
@@ -39,14 +39,20 @@ export default function TasksPage() {
   const week = weekStartKey();
   const weekEnd = weekDates(week)[6];
 
+  const letGo = (task: Task) => {
+    const state = taskState(task, today);
+    return state === "dismissed" || state === "expired";
+  };
   const filtered = tasks.filter((task) => {
     const viewMatch =
       view === "all" ||
-      (view === "today" && task.dueDate === today) ||
+      // plan/21 F2 — a dismissed or expired task is only listed under All and Let go.
+      (view === "today" && !letGo(task) && task.dueDate === today) ||
       // F6 (plan §11.2) — bounded to this Mon-Sun; anything past Sunday shows under "Upcoming" instead.
-      (view === "week" && task.dueDate && task.dueDate >= week && task.dueDate <= weekEnd) ||
-      (view === "upcoming" && task.dueDate && task.dueDate > weekEnd) ||
-      (view === "completed" && task.status === "done");
+      (view === "week" && !letGo(task) && task.dueDate && task.dueDate >= week && task.dueDate <= weekEnd) ||
+      (view === "upcoming" && !letGo(task) && task.dueDate && task.dueDate > weekEnd) ||
+      (view === "completed" && task.status === "done") ||
+      (view === "letgo" && letGo(task));
     return (
       viewMatch &&
       (category === "all" || task.category === category) &&
@@ -79,6 +85,7 @@ export default function TasksPage() {
                 <option value="week">This week</option>
                 <option value="upcoming">Upcoming</option>
                 <option value="completed">Completed</option>
+                <option value="letgo">Dismissed / expired</option>
               </select>
               <select className="input" value={category} onChange={(e) => setCategory(e.target.value as Category | "all")}>
                 <option value="all">All categories</option>
@@ -119,6 +126,13 @@ export default function TasksPage() {
               onStatus={async (task, next) => {
                 await updateTask(user!.uid, task.id, computeStatusPatch(task, next));
                 if (next === "done") await releaseSittings({ kind: "task", id: task.id }, task.title);
+              }}
+              onDismiss={async (task) => {
+                await updateTask(user!.uid, task.id, { dismissedAt: new Date().toISOString() });
+                await releaseSittings({ kind: "task", id: task.id }, task.title);
+              }}
+              onRestore={async (task) => {
+                await updateTask(user!.uid, task.id, { dismissedAt: undefined, dismissReason: undefined });
               }}
               onDelete={async (task) => {
                 await deleteTask(user!.uid, task.id);

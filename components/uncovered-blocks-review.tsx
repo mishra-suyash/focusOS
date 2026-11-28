@@ -60,11 +60,16 @@ export function UncoveredBlocksReview({
 
   // A date the clock has passed is over, however early it is now: a wrap-up at 00:38 still reviews all of it.
   const minute = date < scheduleDayKey() ? MINUTES_PER_DAY : currentMinute();
+  // plan/21 F8 — Butler's blocks get their own question (done / partly / not done) instead, so the
+  // answer is the person's own, not inferred from focus minutes; it also settles the block's status.
+  const butlerAsks = sortedSlots(schedule.slots).filter(
+    (slot) => slot.source === "butler" && !slot.selfReport && !slot.rescheduledTo && !isLockedSlot(slot) && minutesFromTime(slot.endTime) <= minute
+  );
   const uncovered = sortedSlots(schedule.slots).filter(
-    (slot) => slot.status !== "completed" && slot.status !== "skipped" && !isLockedSlot(slot) && slot.type !== "class" && minutesFromTime(slot.endTime) <= minute
+    (slot) => slot.source !== "butler" && slot.status !== "completed" && slot.status !== "skipped" && !isLockedSlot(slot) && slot.type !== "class" && minutesFromTime(slot.endTime) <= minute
   );
 
-  if (uncovered.length === 0) return null;
+  if (uncovered.length === 0 && butlerAsks.length === 0) return null;
   // Coverage is read against this date's own sessions: recurring slots reuse ids across dates.
   const daySessions = sessions.filter((session) => sessionSlotDayKey(session) === date);
   const outcomeLabel = (slot: ScheduleSlot) => {
@@ -74,6 +79,21 @@ export function UncoveredBlocksReview({
     if (outcome === "partial") return { text: `Partial · ${slotCoverageMinutes(slot, daySessions)} of ${sittingPlannedMinutes(slot)} min`, tone: "text-amber-700 dark:text-amber-400" };
     return null;
   };
+
+  async function report(slotId: string, outcome: NonNullable<ScheduleSlot["selfReport"]>["outcome"]) {
+    if (!user || !schedule) return;
+    setSaving(slotId);
+    try {
+      const at = new Date().toISOString();
+      // Done closes it and Not done skips it, as the timed-out row's buttons would; Partly leaves the
+      // status to its focus time (a partial sitting).
+      const status = (slot: ScheduleSlot): ScheduleSlot["status"] => (outcome === "done" ? "completed" : outcome === "not_done" ? "skipped" : slot.status);
+      const slots = schedule.slots.map((slot) => (slot.id === slotId ? { ...slot, selfReport: { outcome, at }, status: status(slot) } : slot));
+      await saveDailySchedule(user.uid, { dateKey: schedule.dateKey, templateId: schedule.templateId, slots });
+    } finally {
+      setSaving(null);
+    }
+  }
 
   async function setStatus(slotId: string, status: ScheduleSlot["status"]) {
     if (!user || !schedule) return;
@@ -86,8 +106,39 @@ export function UncoveredBlocksReview({
     }
   }
 
-  const body = (
+  const butlerBody =
+    butlerAsks.length > 0 ? (
+      <div className="mb-4">
+        <p className="label mb-1">Butler&apos;s suggestions</p>
+        <p className="mb-3 text-xs text-ink-500 dark:text-ink-400">Did their work get done? Your answer is what Butler reads, not the focus minutes.</p>
+        <div className="space-y-2">
+          {butlerAsks.map((slot) => (
+            <div key={slot.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-violet-500/5 px-3 py-2 text-sm">
+              <span>
+                {slot.title} <span className="text-xs text-ink-500 dark:text-ink-400">{slot.startTime}–{slot.endTime}</span>
+              </span>
+              <div className="flex gap-2">
+                {(
+                  [
+                    ["done", "Done"],
+                    ["partly", "Partly"],
+                    ["not_done", "Not done"]
+                  ] as const
+                ).map(([outcome, label]) => (
+                  <button key={outcome} className="btn-secondary py-1 text-xs" disabled={saving === slot.id} onClick={() => report(slot.id, outcome)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    ) : null;
+
+  const body = uncovered.length === 0 ? butlerBody : (
     <>
+      {butlerBody}
       <p className="label mb-1">Blocks that timed out</p>
       <p className="mb-3 text-xs text-ink-500 dark:text-ink-400">
         Their time passed without enough logged work to mark them done automatically. Done or skipped? Missed ones had no focus time at all.

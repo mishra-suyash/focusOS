@@ -10,6 +10,7 @@ import { runAiTask } from "@/lib/ai/run";
 import type { ReviewEodOutput } from "@/lib/ai/schemas";
 import { plannedWorkOf } from "@/lib/planned-work";
 import type { DailySchedule, Day, EveningRollup, MorningBrief, PomodoroSession, Task, UserSettings } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
 
 /** How far back close-day looks: the day that just ended, and one a run landing early left open. */
 const CLOSE_LOOKBACK_DAYS = 2;
@@ -250,7 +251,7 @@ export async function generateEveningRollup(uid: string): Promise<EveningRollup>
     const daysUntil = Math.round((new Date(c.dueAt).getTime() - new Date(today).getTime()) / 86_400_000);
     return daysUntil >= 0 && daysUntil <= c.prepLeadDays;
   });
-  const dueTasks = tasks.filter((t) => t.status !== "done" && t.dueDate && t.dueDate <= today);
+  const dueTasks = tasks.filter((t) => isOpenTask(t, today) && t.dueDate && t.dueDate <= today);
 
   const reviewLimits = { maxItems: revisionSizing.maxItems, maxMinutes: revisionSizing.maxMinutes };
   const proposedTasks = buildProposedTasks({

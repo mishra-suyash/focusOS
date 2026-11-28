@@ -15,7 +15,9 @@ import { computeCourseCoverage, computeDebtHours, daysSinceCatchUpClear, compute
 import { computeDayReadout, formatDayReadout, isScoredSitting } from "@/lib/gamify";
 import { compact, fail, isPlainId, ok, paginate, requireModule, type ToolContext } from "@/lib/mcp/context";
 import { dayAsOpened } from "@/lib/mcp/day";
-import { blocksView, courseView, nextReadingLabel, paperView, taskOrder, taskView } from "@/lib/mcp/views";
+import { blocksView, courseView, nextReadingLabel, paperView, proposalView, taskOrder, taskView } from "@/lib/mcp/views";
+import { proposalState } from "@/lib/proposals";
+import { isOpenTask, taskState } from "@/lib/tasks";
 import { pickNextAction } from "@/lib/next-action";
 import { DEADLINE_ALERT_DAYS, unplannedHardDeadlines } from "@/lib/deadlines";
 import { dayShapeWindows, DEFAULT_MAX_SITTINGS_PER_DAY } from "@/lib/weekplan";
@@ -27,6 +29,7 @@ import { getActiveTerm } from "@/lib/terms";
 import { sittingBounds } from "@/lib/timeline";
 import type {
   Annotation,
+  BlockProposal,
   Checkpoint,
   ClassLog,
   Course,
@@ -59,6 +62,7 @@ function dayView(day: Day | null | undefined) {
     session: day.session,
     review: day.review,
     brief: day.brief,
+    dayBrief: day.dayBrief ? { markdown: day.dayBrief.markdown, source: day.dayBrief.source, updatedAt: day.dayBrief.updatedAt } : undefined,
     rollup: day.rollup ? compact({ summary: day.rollup.summary, improvements: day.rollup.improvements, proposedTasks: day.rollup.proposedTasks, proposedSlots: day.rollup.proposedSlots }) : undefined,
     workloadSnapshot: day.loadIndex,
     dayScoreSnapshot: day.game,
@@ -170,7 +174,13 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
 
   const courseName = new Map(courses.map((course) => [course.id, course.name]));
   const horizon = addDaysToKey(today, 14);
-  const openTasks = plannableTasks(tasks, courses).filter((task) => task.status !== "done").sort(taskOrder);
+  const openTasks = plannableTasks(tasks, courses).filter((task) => isOpenTask(task, today)).sort(taskOrder);
+  // plan/21 F1 — today's suggestions waiting for an answer, apart from the plan they aren't on.
+  const proposalsToday = date
+    ? []
+    : (await userCol(ctx.uid, "blockProposals").where("dateKey", "==", scheduleDay).get()).docs
+        .map((doc) => ({ ...(doc.data() as BlockProposal), id: doc.id }))
+        .filter((proposal) => proposalState(proposal, { scheduleDay: frame.scheduleDay, minute }) === "pending");
   const activeCourses = courses.filter((course) => effectiveCourseStatus(course, today) === "active");
   const term = getActiveTerm(terms, today);
 
@@ -188,6 +198,7 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
     dayShape: settings.dayShape ? { ...settings.dayShape, note: "Deep work goes only in deep windows; light work (admin, revision) in light windows first; no work outside them." } : undefined,
     enabledModules: [...modules],
     dayOff: clockDayDoc?.dayOff ?? workload.day?.dayOff,
+    pendingProposals: proposalsToday.length > 0 ? proposalsToday.map((proposal) => proposalView(proposal, { scheduleDay: frame.scheduleDay, minute })) : undefined,
     blocks: slots.length > 0 ? blocksView(slots, { dateKey: scheduleDay, scheduleDay: frame.scheduleDay, minute, sessionsOnDate: sessionsOn(sessions, scheduleDay, frame.slotDay), nextReading: nextReadingLabel(papers, today) }) : "No plan saved for this date yet (the app shows only its classes, commitments and routine until something is added).",
     workload: modules.has("workload")
       ? {
@@ -247,7 +258,7 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
     openTasks: {
       count: openTasks.length,
       overdue: openTasks.filter((task) => task.dueDate && task.dueDate < today).length,
-      top: openTasks.slice(0, 15).map((task) => taskView(task)),
+      top: openTasks.slice(0, 15).map((task) => taskView(task, { todayKey: today })),
       ...(openTasks.length > 15 ? { more: `${openTasks.length - 15} more — use list_tasks.` } : {})
     },
     thisWeek: { weekStart, ...weekPlanSummary(weekReview) }
@@ -256,6 +267,7 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
 
 const COLLECTIONS = [
   "tasks",
+  "blockProposals",
   "pomodoroSessions",
   "days",
   "dailySchedules",
@@ -311,9 +323,10 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
     {
       title: "List tasks",
       description:
-        "Tasks, ordered by due date then priority. Defaults to open tasks (todo and in progress). Filters: status (todo | in_progress | done | open | all), courseId, bucket, dueBefore (yyyy-MM-dd, inclusive). Tasks from a dropped course are left out unless includeDroppedCourses is true.",
+        "Tasks, ordered by due date then priority. Defaults to open tasks (todo and in progress, not dismissed, not past expiresOn). Filters: status (todo | in_progress | done | dismissed | expired | open | all), source (\"butler\" for the tasks Butler created, \"user\" for the person's), courseId, bucket, dueBefore (yyyy-MM-dd, inclusive). Tasks from a dropped course are left out unless includeDroppedCourses is true.",
       inputSchema: z.object({
-        status: z.enum(["todo", "in_progress", "done", "open", "all"]).optional(),
+        status: z.enum(["todo", "in_progress", "done", "dismissed", "expired", "open", "all"]).optional(),
+        source: z.enum(["user", "butler"]).optional(),
         courseId: z.string().optional(),
         bucket: z.enum(["goal", "assignment", "backlog", "revision"]).optional(),
         dueBefore: dateKey.optional(),
@@ -323,16 +336,24 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
       }),
       annotations: READ
     },
-    async ({ status = "open", courseId, bucket, dueBefore, includeDroppedCourses, cursor, limit = 50 }) => {
+    async ({ status = "open", source, courseId, bucket, dueBefore, includeDroppedCourses, cursor, limit = 50 }) => {
       const [tasks, courses] = await Promise.all([ctx.list<Task>("tasks"), ctx.list<Course>("courses")]);
+      const today = (await ctx.frame()).today;
       const filtered = tasks
-        .filter((task) => (status === "all" ? true : status === "open" ? task.status !== "done" : task.status === status))
+        .filter((task) => {
+          if (status === "all") return true;
+          const state = taskState(task, today);
+          if (status === "open" || status === "done" || status === "dismissed" || status === "expired") return state === status;
+          // todo / in_progress: the stored status, among tasks still open.
+          return state === "open" && task.status === status;
+        })
+        .filter((task) => !source || (task.source ?? "user") === source)
         .filter((task) => !courseId || task.courseId === courseId)
         .filter((task) => !bucket || task.bucket === bucket)
         .filter((task) => !dueBefore || (task.dueDate !== undefined && task.dueDate <= dueBefore))
         .filter((task) => includeDroppedCourses || !isFromDroppedCourse(task, courses))
         .sort(taskOrder)
-        .map((task) => taskView(task));
+        .map((task) => taskView(task, { todayKey: today }));
       return ok(paginate(filtered, cursor, limit));
     }
   );
@@ -364,7 +385,12 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
     async ({ date }) => {
       const frame = await ctx.frame();
       const key = date ?? frame.scheduleDay;
-      const [schedule, day, sessions] = await Promise.all([ctx.get<DailySchedule>("dailySchedules", key), ctx.get<Day>("days", key), ctx.list<PomodoroSession>("pomodoroSessions")]);
+      const [schedule, day, sessions, proposals] = await Promise.all([
+        ctx.get<DailySchedule>("dailySchedules", key),
+        ctx.get<Day>("days", key),
+        ctx.list<PomodoroSession>("pomodoroSessions"),
+        userCol(ctx.uid, "blockProposals").where("dateKey", "==", key).get().then((snapshot) => snapshot.docs.map((doc) => ({ ...(doc.data() as BlockProposal), id: doc.id })))
+      ]);
       const onDate = sessionsOn(sessions, key, frame.slotDay);
       const opened = await dayAsOpened(ctx, key, schedule?.slots ?? []);
       const saved = new Set((schedule?.slots ?? []).map((slot) => slot.id));
@@ -375,6 +401,8 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
           readOnly: key < frame.today || Boolean(day?.closedAt || day?.session?.endedAt) ? "Past or closed day: read-only through this connection." : undefined,
           savedSchedule: schedule ? undefined : "Nothing saved for this date yet; the blocks below are its classes, commitments and routine, as the app shows them.",
           blocks: blocksView(opened, { dateKey: key, scheduleDay: frame.scheduleDay, minute: frame.minute, sessionsOnDate: onDate, nextReading: nextReadingLabel(await ctx.list<Paper>("papers"), frame.today) }).map((block) => (saved.has(block.slotId as string) || !schedule ? block : { ...block, notYetSaved: true })),
+          // plan/21 F1 — suggestions for this date, every status: not part of the plan above.
+          proposals: proposals.length > 0 ? proposals.sort((a, b) => a.slot.startTime.localeCompare(b.slot.startTime)).map((proposal) => proposalView(proposal, { scheduleDay: frame.scheduleDay, minute: frame.minute })) : undefined,
           day: dayView(day),
           focus: {
             sessions: countedForDay.map((s) => compact({ label: s.label, minutes: s.minutes, completedAt: s.completedAt, category: s.category, taskId: s.taskId, slotId: s.slotId, paperId: s.paperId, passNo: s.passNo, courseId: s.courseId, rating: s.productivityRating, comment: s.comment })),
@@ -499,7 +527,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
           classLogs: classLogs.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 30).map((log) => compact({ ...log, courseId: undefined, updatedAt: undefined })),
           topics: courseTopics.map((t) => compact({ id: t.id, title: t.title, confidence: t.confidence, status: t.status, firstSeenDate: t.firstSeenDate })),
           linkedGoals: goals.filter((g) => g.linked?.courseIds?.includes(id)).map((g) => ({ id: g.id, title: g.title, status: g.status })),
-          openTasks: tasks.filter((t) => t.courseId === id && t.status !== "done").sort(taskOrder).map((t) => taskView(t))
+          openTasks: tasks.filter((t) => t.courseId === id && isOpenTask(t, frame.today)).sort(taskOrder).map((t) => taskView(t, { todayKey: frame.today }))
         })
       );
     }

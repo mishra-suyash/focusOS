@@ -8,7 +8,10 @@ import { computeSlotStatus, isFixedSlot, isLockedSlot, slotDuration, sortedSlots
 import { isScoredSitting } from "@/lib/gamify";
 import { pastBlockOutcome, sittingPlannedMinutes, slotAutoStatus, slotCoverageMinutes } from "@/lib/tracking";
 import { compact } from "@/lib/mcp/context";
-import type { Course, Paper, PomodoroSession, ScheduleSlot, Task } from "@/types";
+import { proposalLapsed, proposalState } from "@/lib/proposals";
+import { taskState } from "@/lib/tasks";
+import { todayKey } from "@/lib/dates";
+import type { BlockProposal, Course, Paper, PomodoroSession, ScheduleSlot, Task } from "@/types";
 
 export type Timing = "past" | "now" | "upcoming";
 
@@ -66,7 +69,32 @@ export function blockView(slot: ScheduleSlot, ctx: { dateKey: string; scheduleDa
     nextUp: slot.objectiveRef?.kind === "readingHabit" && timing !== "past" ? ctx.nextReading : undefined,
     note: slot.note || undefined,
     tentative: slot.tentative || undefined,
-    meeting: slot.meeting
+    meeting: slot.meeting,
+    // plan/21 F3/F8 — who placed it (absent = the person) and the person's own wrap-up answer.
+    source: slot.source === "butler" ? "butler" : undefined,
+    selfReport: slot.selfReport?.outcome
+  });
+}
+
+/** plan/21 F1 — a proposed block as Claude sees it: the block it would become, why, and where it stands. */
+export function proposalView(proposal: BlockProposal, clock: { scheduleDay: string; minute: number }) {
+  const state = proposalState(proposal, clock);
+  return compact({
+    proposalId: proposal.id,
+    date: proposal.dateKey,
+    status: state,
+    lapsed: proposalLapsed(proposal, clock) ? "Its start time passed without it being accepted." : undefined,
+    title: proposal.slot.title,
+    type: proposal.slot.type,
+    startTime: proposal.slot.startTime,
+    endTime: proposal.slot.endTime,
+    objective: proposal.slot.objectiveRef,
+    taskIds: proposal.slot.assignedTaskIds,
+    reason: proposal.reason,
+    source: proposal.source,
+    declineReason: proposal.declineReason,
+    decidedAt: proposal.decidedAt,
+    createdAt: proposal.createdAt
   });
 }
 
@@ -80,12 +108,20 @@ export function nextReadingLabel(papers: Paper[], todayKey: string): string | un
   return pick ? `${PASS_LABELS[pick.passNo]}: ${cleanPaperTitle(pick.paper)}` : undefined;
 }
 
-export function taskView(task: Task, opts: { full?: boolean } = {}) {
+export function taskView(task: Task, opts: { full?: boolean; todayKey?: string } = {}) {
   const left = task.estimatedPomodoros !== undefined ? Math.max(0, task.estimatedPomodoros - (task.completedPomodoros ?? 0)) : undefined;
+  // plan/21 F2 — dismissed and expired read as their own status; the stored one is kept underneath.
+  const state = taskState(task, opts.todayKey ?? todayKey());
   return compact({
     id: task.id,
     title: task.title,
-    status: task.status,
+    status: state === "dismissed" || state === "expired" ? state : task.status,
+    source: task.source === "butler" ? "butler" : undefined,
+    expiresOn: task.expiresOn,
+    doneWhen: task.doneWhen,
+    outcome: task.outcome,
+    dismissedAt: task.dismissedAt,
+    dismissReason: task.dismissReason,
     priority: task.priority,
     category: task.category,
     dueDate: task.dueDate,
@@ -101,8 +137,9 @@ export function taskView(task: Task, opts: { full?: boolean } = {}) {
     fixedTime: task.fixedTime,
     recurring: task.seriesId ? true : undefined,
     completedAt: task.completedAt,
+    createdAt: task.createdAt,
     description: opts.full ? task.description : task.description?.slice(0, 200),
-    ...(opts.full ? { reminderLeadDays: task.reminderLeadDays, seriesId: task.seriesId, createdAt: task.createdAt, updatedAt: task.updatedAt } : {})
+    ...(opts.full ? { reminderLeadDays: task.reminderLeadDays, seriesId: task.seriesId, updatedAt: task.updatedAt } : {})
   });
 }
 

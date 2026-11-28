@@ -1,5 +1,6 @@
 import { addDaysToKey } from "@/lib/dates";
 import type { DailySchedule, Task } from "@/types";
+import { isOpenTask } from "@/lib/tasks";
 
 /** How close a hard deadline gets before an unplanned one is flagged, in days. */
 export const DEADLINE_ALERT_DAYS = 3;
@@ -26,7 +27,7 @@ export function unplannedHardDeadlines(params: {
   const { tasks, schedules, todayKey, withinDays = DEADLINE_ALERT_DAYS } = params;
   const horizon = addDaysToKey(todayKey, withinDays);
   return tasks
-    .filter((task) => task.kind === "external" && task.status !== "done" && task.dueDate && task.dueDate >= todayKey && task.dueDate <= horizon)
+    .filter((task) => task.kind === "external" && isOpenTask(task, todayKey) && task.dueDate && task.dueDate >= todayKey && task.dueDate <= horizon)
     .filter((task) => !schedules.some((schedule) => schedule.dateKey >= todayKey && schedule.dateKey <= task.dueDate! && schedule.slots.some((slot) => slot.assignedTaskIds?.includes(task.id))))
     .map((task) => ({ task, daysLeft: Math.round((Date.parse(`${task.dueDate}T00:00:00Z`) - Date.parse(`${todayKey}T00:00:00Z`)) / 86_400_000) }))
     .sort((a, b) => a.daysLeft - b.daysLeft);

@@ -12,6 +12,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   setDoc,
   updateDoc,
   where,
@@ -21,11 +22,12 @@ import {
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { expandDotPaths, fitPlannedMinutes, paperPatch, taskPatch, withoutUndefined } from "@/lib/patches";
-import { templateBlocks } from "@/lib/schedule";
+import { sortedSlots, templateBlocks, validateSlots } from "@/lib/schedule";
 import { trackRead, trackWrite } from "@/lib/usage";
 import type { PublicCatalog } from "@/lib/templates/schema";
 import type {
   AiInsight,
+  BlockProposal,
   AiJob,
   Annotation,
   ClassLog,
@@ -380,6 +382,56 @@ export async function saveDailySchedule(
     { merge: true }
   );
   return { updatedAt };
+}
+
+/**
+ * plan/21 F1 — Accept on a proposed block: puts it on its day as an ordinary block (the proposal's id
+ * becomes the slot id) and marks the proposal accepted, in one transaction, so a second tab or Butler
+ * can't accept or withdraw it halfway. A date with no saved plan is built from `fixedSlots` (its
+ * classes, commitments, routine), as adding a block on /plan/day would. Returns why it couldn't be
+ * accepted, or null. Stamped as this tab's own write, so an open /plan/day adopts it without a conflict.
+ */
+export async function acceptBlockProposal(uid: string, proposal: BlockProposal, fixedSlots: ScheduleSlot[]): Promise<string | null> {
+  if (!db) return "Not connected.";
+  const scheduleRef = doc(userCollection(uid, "dailySchedules"), proposal.dateKey);
+  const proposalRef = doc(userCollection(uid, "blockProposals"), proposal.id);
+  const updatedAt = now();
+  const refusal = await runTransaction(db, async (tx) => {
+    const [scheduleSnap, proposalSnap] = await Promise.all([tx.get(scheduleRef), tx.get(proposalRef)]);
+    trackRead(2);
+    const current = proposalSnap.data() as BlockProposal | undefined;
+    if (!current) return "That suggestion no longer exists.";
+    if (current.status !== "pending") return `It was already ${current.status}.`;
+    const base = scheduleSnap.exists() ? ((scheduleSnap.data().slots as ScheduleSlot[] | undefined) ?? []) : fixedSlots;
+    if (base.some((slot) => slot.id === current.id)) return "It's already on the day.";
+    const slot: ScheduleSlot = { ...current.slot, status: "upcoming", source: current.source === "butler" ? "butler" : undefined };
+    const clash = validateSlots([...base, slot]);
+    if (clash.length > 0) return `Something else is at that time now (${clash.join(" ")}). Move it first, or dismiss the suggestion.`;
+    ownScheduleStamps.set(proposal.dateKey, updatedAt);
+    tx.set(
+      scheduleRef,
+      withoutUndefined({
+        dateKey: proposal.dateKey,
+        ...(scheduleSnap.exists() && scheduleSnap.data().templateId ? { templateId: scheduleSnap.data().templateId } : {}),
+        slots: fitPlannedMinutes(sortedSlots([...base, slot])),
+        createdAt: scheduleSnap.exists() ? scheduleSnap.data().createdAt : updatedAt,
+        updatedAt
+      }),
+      { merge: true }
+    );
+    tx.update(proposalRef, { status: "accepted", decidedAt: updatedAt, updatedAt });
+    trackWrite();
+    trackWrite();
+    return null;
+  });
+  return refusal;
+}
+
+/** plan/21 F1 — Dismiss on a proposed block: kept as history, gone from the suggestions. */
+export async function declineBlockProposal(uid: string, id: string) {
+  const at = now();
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "blockProposals"), id), { status: "declined", decidedAt: at, updatedAt: at });
 }
 
 export async function createTerm(uid: string, term: NewTerm): Promise<string> {
