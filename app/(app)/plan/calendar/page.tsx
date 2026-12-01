@@ -23,7 +23,7 @@ import { useUserSettings } from "@/hooks/use-user-settings";
 import { isModuleEnabled } from "@/lib/features";
 import { courseSlotsForDate } from "@/lib/courses";
 import { scheduleDayKey } from "@/lib/dates";
-import { isBreakMode } from "@/lib/terms";
+import { getActiveTerm, isBreakMode } from "@/lib/terms";
 import { weeklyPlanningSlotForDate } from "@/lib/weekplan";
 import type { Course, DailySchedule, Task, Term } from "@/types";
 
@@ -43,7 +43,7 @@ export default function CalendarPage() {
   });
 
   const today = scheduleDayKey();
-  const needsTerm = coursesOn && courses.length > 0 && isBreakMode(terms, today);
+  const needsTerm = coursesOn && courses.length > 0 && !getActiveTerm(terms, today);
 
   return (
     <>

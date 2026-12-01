@@ -48,7 +48,7 @@ import {
 import { finishedWorkNotice, withoutFinishedWork } from "@/lib/plan-release";
 import { commitmentSlotsForDate, withCommitments } from "@/lib/recurring-tasks";
 import { DEFAULT_ROUTINE_BLOCKS, routineSlotsForDate } from "@/lib/routine";
-import { isBreakMode } from "@/lib/terms";
+import { getActiveTerm, isBreakMode } from "@/lib/terms";
 import { DEFAULT_MAX_CHUNK_MINUTES, isShiftableSlot, nearestFreeGap, rangeOverlapsSlots, replaceWithTemplate, sittingBounds, splitLongBlocks } from "@/lib/timeline";
 import { friendlyDate, scheduleDayKey, todayKey } from "@/lib/dates";
 import { weeklyPlanningSlotForDate } from "@/lib/weekplan";
@@ -195,7 +195,7 @@ function DayPlannerContent() {
     setTemplateAsDefault(false);
   }
 
-  const needsTerm = courses.length > 0 && isBreakMode(terms, dateKey);
+  const needsTerm = courses.length > 0 && !getActiveTerm(terms, dateKey);
   const NEW_DAY_VIEW_HINT_KEY = "planDayTimelineCallout";
   const showNewDayViewCallout = !timelineEditorEnabled && !(settings.dismissedHints ?? []).includes(NEW_DAY_VIEW_HINT_KEY);
 
