@@ -1,13 +1,14 @@
 "use client";
 
 import { orderBy } from "firebase/firestore";
-import { ExternalLink, Trash2 } from "lucide-react";
+import { ExternalLink, Plus, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState, focusSection } from "@/components/empty-state";
 import { InfoHint } from "@/components/info-hint";
 import { PaperForm } from "@/components/paper-form";
 import { PaperGroupsPanel } from "@/components/paper-groups-panel";
+import { PaperPassSteps } from "@/components/paper-pass-steps";
 import { SectionHeader } from "@/components/section-header";
 import { useAuth } from "@/components/auth-provider";
 import { useFeatures } from "@/hooks/use-features";
@@ -42,6 +43,24 @@ function formatReadingMinutes(minutes: number): string {
   return `${hours}h${rest ? ` ${rest}m` : ""} reading time`;
 }
 
+/** "Levine, Kumar, Tucker et al." — the list row has one line for the byline. */
+function shortAuthors(authors: string[]): string {
+  if (authors.length === 0) return "";
+  const last = (name: string) => name.trim().split(/\s+/).pop() ?? name;
+  return authors.length > 3 ? `${authors.slice(0, 3).map(last).join(", ")} et al.` : authors.join(", ");
+}
+
+/** Status colours, so a long list can be scanned by state. */
+const STATUS_CHIP: Record<PaperStatus, string> = {
+  inbox: "bg-sky-500/10 text-sky-700 dark:text-sky-300",
+  to_read: "bg-ink-100 text-ink-700 dark:bg-ink-800 dark:text-ink-200",
+  reading: "bg-moss-600/15 text-moss-700 dark:text-moss-300",
+  shelved: "bg-amberline/15 text-amber-700 dark:text-amber-300",
+  read: "bg-moss-600 text-white dark:bg-moss-700",
+  dropped: "bg-ink-100 text-ink-400 line-through dark:bg-ink-800 dark:text-ink-500",
+  archived: "bg-ink-100 text-ink-500 dark:bg-ink-800 dark:text-ink-400"
+};
+
 const statusOrder: PaperStatus[] = ["inbox", "to_read", "reading", "shelved", "read", "dropped"];
 
 export default function PapersPage() {
@@ -58,6 +77,9 @@ export default function PapersPage() {
   const { limits: tierLimits } = useUserTier();
   const { openPicker } = useReadingPicker();
   const [inboxSelected, setInboxSelected] = useState<Set<string>>(new Set());
+  // The add form used to sit above everything, pushing the library a screen down on a phone. It
+  // opens on demand now (and on its own for an empty library, where adding is the only thing to do).
+  const [addOpen, setAddOpen] = useState(false);
   const inbox = papers.filter((paper) => derivePaperStatus(paper) === "inbox");
   const upNext = papers.filter((paper) => paper.queuedAt && derivePaperStatus(paper) === "to_read").sort(readingOrder);
   const nowIso = () => new Date().toISOString();
@@ -102,32 +124,49 @@ export default function PapersPage() {
   return (
     <>
       <SectionHeader title="Papers" eyebrow="Reading list">
-        <button className="btn-primary py-1.5 text-xs" onClick={() => openPicker()}>
-          Read something
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn-secondary py-1.5 text-xs" onClick={() => setAddOpen((open) => !open)} aria-expanded={addOpen || papers.length === 0}>
+            {addOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {addOpen ? "Close" : "Add a paper"}
+          </button>
+          <button className="btn-primary py-1.5 text-xs" onClick={() => openPicker()}>
+            Read something
+          </button>
+        </div>
       </SectionHeader>
       {isNearSoftCap(blobBytes, blobQuotaMb) ? (
         <div className={`mb-4 rounded-md border p-3 text-sm ${isOverSoftCap(blobBytes, blobQuotaMb) ? "border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200" : "border-amberline/30 bg-amberline/10 text-ink-700 dark:text-ink-200"}`}>
           {formatBytes(blobBytes)} of {blobQuotaMb} MB used for attached PDFs. Consider removing a PDF and keeping just its notes for papers you no longer need the file for.
         </div>
       ) : null}
-      <div className="mb-6 grid gap-3 sm:grid-cols-2">
-        <div className="card p-4">
-          <p className="label">Papers</p>
-          <p className="mt-1 text-2xl font-semibold">{papers.length}</p>
-        </div>
-        <div className="card p-4">
-          <p className="label">Skim drop/park rate</p>
-          <p className="mt-1 text-2xl font-semibold">{dropRate}%</p>
-          <p className="mt-1 text-xs text-ink-500">Below 50% means you&apos;re probably over-reading.</p>
-        </div>
-      </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[380px_1fr]">
-        <section id="paper-add" className="card p-5">
-          <h2 className="mb-4 text-lg font-semibold">Add a paper</h2>
-          <PaperForm onCreate={async (paper) => void (await createPaper(user!.uid, paper))} courses={courses} />
-        </section>
+      {papers.length > 0 ? (
+        <p className="-mt-2 mb-4 flex flex-wrap items-center gap-x-1 text-sm text-ink-500">
+          <span>
+            <span className="font-semibold text-ink-800 dark:text-ink-100">{papers.length}</span> paper{papers.length === 1 ? "" : "s"}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span title="Below 50% means you're probably over-reading.">
+            Skim drop/park rate <span className="font-semibold text-ink-800 dark:text-ink-100">{dropRate}%</span>
+            {dropRate < 50 ? <span className="text-xs"> (below 50%: probably over-reading)</span> : null}
+          </span>
+        </p>
+      ) : null}
+      <div className="mx-auto max-w-5xl space-y-6">
+        {addOpen || papers.length === 0 ? (
+          <section id="paper-add" className="card p-4 sm:p-5">
+            <h2 className="mb-4 text-lg font-semibold">Add a paper</h2>
+            <PaperForm
+              onCreate={async (paper) => {
+                await createPaper(user!.uid, paper);
+                setAddOpen(false);
+              }}
+              courses={courses}
+            />
+          </section>
+        ) : null}
         <section className="space-y-6">
+          {inbox.length > 0 || upNext.length > 0 ? (
+          <div className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${inbox.length > 0 && upNext.length > 0 ? "lg:grid-cols-2" : ""}`}>
           {inbox.length > 0 ? (
             <div className="card p-4">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -149,7 +188,7 @@ export default function PapersPage() {
               <p className="mb-2 text-xs text-ink-500">Captured, not looked at yet. Queue it to read, shelve it for {DEFAULT_SHELF_DAYS} days, or drop it.</p>
               <div className="space-y-1">
                 {inbox.map((paper) => (
-                  <div key={paper.id} className="flex items-center gap-2 rounded-md bg-ink-50 px-2 py-1.5 text-sm dark:bg-ink-800">
+                  <div key={paper.id} className="flex flex-wrap items-center gap-2 rounded-md bg-ink-50 px-2 py-1.5 text-sm dark:bg-ink-800">
                     <input
                       type="checkbox"
                       aria-label={`Select ${paper.title}`}
@@ -163,9 +202,10 @@ export default function PapersPage() {
                         })
                       }
                     />
-                    <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                    <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 basis-40 truncate hover:underline">
                       {paper.title}
                     </Link>
+                    <span className="ml-auto flex shrink-0 gap-1">
                     <button className="btn-secondary px-2 py-1 text-xs" onClick={() => triage([paper.id], "queue")}>
                       Queue
                     </button>
@@ -175,6 +215,7 @@ export default function PapersPage() {
                     <button className="btn-secondary px-2 py-1 text-xs text-red-600" onClick={() => triage([paper.id], "drop")}>
                       Drop
                     </button>
+                    </span>
                   </div>
                 ))}
               </div>
@@ -188,12 +229,13 @@ export default function PapersPage() {
                 {upNext.map((paper, index) => {
                   const passNo = nextReadingPass(paper);
                   return (
-                    <li key={paper.id} className="flex items-center gap-2 rounded-md bg-ink-50 px-2 py-1.5 text-sm dark:bg-ink-800">
+                    <li key={paper.id} className="flex flex-wrap items-center gap-2 rounded-md bg-ink-50 px-2 py-1.5 text-sm dark:bg-ink-800">
                       <span className="w-5 text-xs text-ink-500">{index + 1}.</span>
-                      <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 truncate hover:underline">
+                      <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 basis-40 truncate hover:underline">
                         {paper.title}
                       </Link>
-                      {passNo ? <span className="text-xs text-ink-500">{PASS_LABELS[passNo]}</span> : null}
+                      <span className="ml-auto flex shrink-0 items-center gap-1">
+                      {passNo ? <span className="mr-1 text-xs text-ink-500">{PASS_LABELS[passNo]}</span> : null}
                       <button className="btn-secondary px-1.5 py-0.5 text-xs" onClick={() => moveInQueue(index, -1)} disabled={index === 0} aria-label={`Move ${paper.title} up`}>
                         ↑
                       </button>
@@ -203,11 +245,14 @@ export default function PapersPage() {
                       <button className="px-1 text-xs text-ink-500 underline" onClick={() => user && updatePaper(user.uid, paper.id, unqueuePatch(paper))}>
                         Remove
                       </button>
+                      </span>
                     </li>
                   );
                 })}
               </ol>
             </div>
+          ) : null}
+          </div>
           ) : null}
           {papers.length === 0 ? (
             <EmptyState
@@ -215,10 +260,13 @@ export default function PapersPage() {
               primary={{ label: "Add a paper", onClick: () => focusSection("paper-add") }}
             />
           ) : (
-          <div>
-            <div className="card mb-4 p-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select className="input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as PaperStatus | "all")}>
+          <div className="card p-4 sm:p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">
+                Library <span className="font-normal text-ink-500">· {filtered.length === papers.length ? papers.length : `${filtered.length} of ${papers.length}`}</span>
+              </h2>
+              <div className="flex w-full gap-2 sm:w-auto">
+                <select className="input min-w-0 flex-1 py-1 text-xs sm:w-36 sm:flex-none" aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as PaperStatus | "all")}>
                   <option value="all">All statuses</option>
                   {statusOrder.map((status) => (
                     <option key={status} value={status}>
@@ -226,81 +274,85 @@ export default function PapersPage() {
                     </option>
                   ))}
                 </select>
-                <select className="input" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
-                  <option value="all">All tags</option>
-                  {tags.map((tag) => (
-                    <option key={tag} value={tag}>
-                      {tag}
-                    </option>
-                  ))}
-                </select>
+                {tags.length > 0 ? (
+                  <select className="input min-w-0 flex-1 py-1 text-xs sm:w-36 sm:flex-none" aria-label="Filter by tag" value={tagFilter} onChange={(e) => setTagFilter(e.target.value)}>
+                    <option value="all">All tags</option>
+                    {tags.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
               </div>
             </div>
-            <div className="space-y-3">
-              {filtered.map((paper) => (
-                <article key={paper.id} className="card p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 break-words">
-                      <Link href={`/papers/${paper.id}`} className="font-semibold hover:underline">
-                        {paper.title}
-                      </Link>
-                      <p className="text-sm text-ink-500 dark:text-ink-400">
-                        {[paper.authors.join(", "), paper.venue, paper.year].filter(Boolean).join(" · ")}
-                      </p>
+            <ul className="divide-y divide-ink-100 dark:divide-ink-800">
+              {filtered.map((paper) => {
+                const status = derivePaperStatus(paper);
+                const minutes = totalReadingMinutes(sessions, paper.id);
+                const byline = [shortAuthors(paper.authors), paper.venue, paper.year].filter(Boolean).join(" · ");
+                return (
+                  <li key={paper.id} className="py-3 first:pt-0 last:pb-0">
+                    <div className="flex items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <Link href={`/papers/${paper.id}`} className="line-clamp-2 break-words font-medium hover:underline">
+                          {paper.title}
+                        </Link>
+                        {byline ? <p className="truncate text-xs text-ink-500 dark:text-ink-400">{byline}</p> : null}
+                      </div>
+                      <span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${STATUS_CHIP[status]}`}>{paperStatusLabels[status]}</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-md bg-ink-50 px-2 py-1 text-xs font-medium text-ink-600 dark:bg-ink-800 dark:text-ink-300">
-                        {paperStatusLabels[derivePaperStatus(paper)]}
-                      </span>
-                      {paper.link ? (
-                        <a className="btn-secondary px-2 py-1.5" href={paper.link} target="_blank" rel="noreferrer" aria-label="Open link">
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      <PaperPassSteps paper={paper} />
+                      {minutes > 0 ? (
+                        <span className="flex items-center gap-1 text-xs text-ink-500 dark:text-ink-400">
+                          {formatReadingMinutes(minutes)}
+                          <InfoHint term="readingTime" />
+                        </span>
                       ) : null}
-                      {confirmDeleteId === paper.id ? (
-                        <>
-                          <button
-                            className="btn-secondary px-2 py-1.5 text-xs text-red-600"
-                            onClick={async () => {
-                              await deletePaper(user!.uid, paper.id);
-                              setConfirmDeleteId(null);
-                            }}
-                          >
-                            Delete paper, notes &amp; highlights
-                          </button>
-                          <button className="px-1 text-xs text-ink-500 underline" onClick={() => setConfirmDeleteId(null)}>
-                            Keep
-                          </button>
-                        </>
-                      ) : (
-                        <button className="btn-secondary px-2 py-1.5" onClick={() => setConfirmDeleteId(paper.id)} aria-label="Delete paper" title="Delete — to stop reading it, use Drop on its page instead">
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-                    <div className="h-full bg-moss-600" style={{ width: `${paper.progress ?? 0}%` }} />
-                  </div>
-                  {totalReadingMinutes(sessions, paper.id) > 0 ? (
-                    <p className="mt-1 flex items-center gap-1 text-xs text-ink-500 dark:text-ink-400">
-                      {formatReadingMinutes(totalReadingMinutes(sessions, paper.id))}
-                      <InfoHint term="readingTime" />
-                    </p>
-                  ) : null}
-                  {paper.tags.length > 0 ? (
-                    <div className="mt-2 flex flex-wrap gap-1">
                       {paper.tags.map((tag) => (
-                        <span key={tag} className="rounded-md bg-ink-50 px-2 py-0.5 text-xs text-ink-600 dark:bg-ink-800 dark:text-ink-300">
+                        <span key={tag} className="rounded-md bg-ink-50 px-1.5 py-0.5 text-[11px] text-ink-600 dark:bg-ink-800 dark:text-ink-300">
                           {tag}
                         </span>
                       ))}
+                      <span className="ml-auto flex items-center gap-1">
+                        {paper.link ? (
+                          <a className="rounded-md p-1.5 text-ink-500 hover:bg-ink-50 hover:text-ink-800 dark:hover:bg-ink-800 dark:hover:text-ink-100" href={paper.link} target="_blank" rel="noreferrer" aria-label="Open link" title="Open link">
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                        ) : null}
+                        {confirmDeleteId === paper.id ? (
+                          <>
+                            <button
+                              className="btn-secondary px-2 py-1 text-xs text-red-600"
+                              onClick={async () => {
+                                await deletePaper(user!.uid, paper.id);
+                                setConfirmDeleteId(null);
+                              }}
+                            >
+                              Delete paper, notes &amp; highlights
+                            </button>
+                            <button className="px-1 text-xs text-ink-500 underline" onClick={() => setConfirmDeleteId(null)}>
+                              Keep
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            className="rounded-md p-1.5 text-ink-400 hover:bg-ink-50 hover:text-red-600 dark:hover:bg-ink-800"
+                            onClick={() => setConfirmDeleteId(paper.id)}
+                            aria-label="Delete paper"
+                            title="Delete — to stop reading it, use Drop on its page instead"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </span>
                     </div>
-                  ) : null}
-                </article>
-              ))}
-              {filtered.length === 0 ? <div className="card p-8 text-center text-sm text-ink-500 dark:text-ink-400">No papers match these filters.</div> : null}
-            </div>
+                  </li>
+                );
+              })}
+            </ul>
+            {filtered.length === 0 ? <p className="py-6 text-center text-sm text-ink-500 dark:text-ink-400">No papers match these filters.</p> : null}
           </div>
           )}
           {isEnabled("paperTools") ? <PaperGroupsPanel papers={papers} /> : null}

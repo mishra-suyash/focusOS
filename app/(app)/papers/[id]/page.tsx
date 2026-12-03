@@ -11,9 +11,9 @@ import { MoreOptions } from "@/components/more-options";
 import { PaperFileAttach } from "@/components/paper-file-attach";
 import { PaperNotesPanel } from "@/components/paper-notes-panel";
 import { PaperPassSection } from "@/components/paper-pass-section";
+import { PaperPassSteps } from "@/components/paper-pass-steps";
 import { PaperStatusActions } from "@/components/paper-status-actions";
 import { GOAL_KINDS, ReadingGoalChips } from "@/components/reading-goal-chips";
-import { SectionHeader } from "@/components/section-header";
 import { useAuth } from "@/components/auth-provider";
 import { useFeatures } from "@/hooks/use-features";
 import { useUserCollection } from "@/hooks/use-user-collection";
@@ -78,51 +78,59 @@ export default function PaperDetailPage() {
   // that ended in Set aside or Return later (it used to appear after *any* finished Read).
   const showDeepDive = (paper.pass2?.status === "done" && (outcome === "grasped" || outcome === "persevere")) || (paper.pass3 && paper.pass3.status !== "not_started");
   const readingMinutes = totalReadingMinutes(sessions, paper.id);
+  const byline = [paper.authors.join(", "), paper.venue, paper.year].filter(Boolean).join(" · ");
 
   return (
     <>
-      <SectionHeader title={paper.title} eyebrow={[paper.authors.join(", "), paper.venue, paper.year].filter(Boolean).join(" · ")}>
-        <Link href="/papers" className="btn-secondary py-1.5 text-xs">
+      {/* One header and one summary card. It used to be an uppercase byline as the eyebrow, a full-width
+          Back button on a phone, and three separate cards for status, a bare progress bar and the link. */}
+      <div className="mb-5">
+        <Link href="/papers" className="mb-2 inline-flex items-center gap-1 text-xs text-ink-500 hover:text-ink-800 dark:hover:text-ink-200">
           <ArrowLeft className="h-3.5 w-3.5" />
-          Back to papers
+          Papers
         </Link>
-      </SectionHeader>
+        <h1 className="break-words text-xl font-semibold tracking-tight text-ink-950 sm:text-2xl dark:text-ink-50">{paper.title}</h1>
+        {byline ? <p className="mt-1 text-sm text-ink-500">{byline}</p> : null}
+      </div>
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <div className="card p-3">
+      <section className="card mb-6 flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-6">
+        <div>
           <p className="label">Status</p>
-          <p className="mt-1 text-lg font-semibold">
+          <p className="mt-0.5 font-semibold">
             {paperStatusLabels[status]}
             {owed && status !== "inbox" ? <span className="ml-2 text-xs font-normal text-ink-500">{PASS_LABELS[owed]} {runningPass(paper) ? "in progress" : "next"}</span> : null}
           </p>
-          {readingMinutes > 0 ? <p className="text-xs text-ink-500">{readingMinutes}m read in all</p> : null}
         </div>
-        <div className="card p-3">
+        <div className="min-w-0">
           <p className="label flex items-center gap-1">
-            Progress
+            Passes
             <InfoHint term="paperProgress" />
           </p>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-            <div className="h-full bg-moss-600" style={{ width: `${paper.progress ?? 0}%` }} />
-          </div>
+          <PaperPassSteps paper={paper} className="mt-1.5" />
         </div>
-        <div className="card p-3">
+        {readingMinutes > 0 ? (
+          <div>
+            <p className="label">Read so far</p>
+            <p className="mt-0.5 text-sm">{readingMinutes >= 60 ? `${Math.floor(readingMinutes / 60)}h ${readingMinutes % 60}m` : `${readingMinutes}m`}</p>
+          </div>
+        ) : null}
+        <div className="min-w-0 sm:ml-auto sm:max-w-xs">
           <p className="label">Link</p>
           {paper.link ? (
-            <a href={paper.link} target="_blank" rel="noreferrer" className="mt-1 block truncate text-sm text-moss-700 hover:underline dark:text-moss-400">
-              {paper.link}
+            <a href={paper.link} target="_blank" rel="noreferrer" className="mt-0.5 block truncate text-sm text-moss-700 hover:underline dark:text-moss-400">
+              {paper.link.replace(/^https?:\/\//, "")}
             </a>
           ) : (
-            <p className="mt-1 text-sm text-ink-500">None</p>
+            <p className="mt-0.5 text-sm text-ink-500">None</p>
           )}
         </div>
-      </div>
+      </section>
 
       <PaperStatusActions paper={paper} library={library} sessions={sessions} hasFile={Boolean(file) && isEnabled("paperTools")} className="mb-6" />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[1fr_320px]">
         <div className="space-y-6">
-          <section className="card p-5" id="pass-1">
+          <section className="card p-4 sm:p-5" id="pass-1">
             <h2 className="mb-3 flex items-center gap-1 text-lg font-semibold">
               Skim — bird&apos;s-eye view
               <InfoHint term="skim" />
@@ -130,7 +138,7 @@ export default function PaperDetailPage() {
             <PaperPassSection paper={paper} passNo={1} file={file} sessions={sessions} library={library} />
           </section>
           {showRead ? (
-            <section className="card p-5" id="pass-2">
+            <section className="card p-4 sm:p-5" id="pass-2">
               <h2 className="mb-3 flex items-center gap-1 text-lg font-semibold">
                 Grasp the content
                 <InfoHint term="read" />
@@ -139,7 +147,7 @@ export default function PaperDetailPage() {
             </section>
           ) : null}
           {showDeepDive ? (
-            <section className="card p-5" id="pass-3">
+            <section className="card p-4 sm:p-5" id="pass-3">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-1 text-lg font-semibold">
                   Deep dive — re-implement (opt-in)
@@ -165,7 +173,7 @@ export default function PaperDetailPage() {
               </ul>
             </section>
           ) : null}
-          <section className="card p-5">
+          <section className="card p-4 sm:p-5">
             <h2 className="mb-3 text-lg font-semibold">Notes</h2>
             <PaperNotesPanel paperId={paper.id} />
           </section>

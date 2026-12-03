@@ -465,13 +465,13 @@ export function ProposalInspector({
 
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md bg-ink-50 px-3 py-2 text-xs dark:bg-ink-800">
-      <span className="min-w-40 flex-1 truncate">
+      <span className="min-w-0 basis-full truncate sm:min-w-40 sm:flex-1 sm:basis-auto">
         {proposal.title}
         {chip ? <span className="ml-1 text-ink-500">· {chip}</span> : null}
       </span>
       {pinOptions && onPin ? (
         <select
-          className="input w-44 py-1 text-xs"
+          className="input w-full py-1 text-xs sm:w-44"
           aria-label={`Paper for ${proposal.title}`}
           value={pinValue ?? ""}
           disabled={disabled}
@@ -486,7 +486,7 @@ export function ProposalInspector({
         </select>
       ) : null}
       <select
-        className="input w-28 py-1 text-xs"
+        className="input min-w-0 flex-1 py-1 text-xs sm:w-28 sm:flex-none"
         aria-label={`Day for ${proposal.title}`}
         value={placed ? proposal.dateKey : ""}
         disabled={disabled}
@@ -507,14 +507,14 @@ export function ProposalInspector({
         ))}
       </select>
       <TypedTimeInput
-        className="input w-20 py-1 text-xs"
+        className="input w-16 py-1 text-xs sm:w-20"
         value={placed ? proposal.startTime : ""}
         disabled={disabled || !placed}
         onChange={(time) => onPlace(proposal.key, { dateKey: proposal.dateKey, startMinutes: minutesFromTime(time), durationMinutes: duration })}
       />
       <label className="flex items-center gap-1">
         <input
-          className="input w-16 py-1 text-xs"
+          className="input w-14 py-1 text-xs sm:w-16"
           type="number"
           min={5}
           step={5}
@@ -535,7 +535,8 @@ export function ProposalInspector({
       {decision ? (
         <span className="text-ink-500">{decision}</span>
       ) : (
-        <>
+        // Kept together, so on a phone they wrap as a pair rather than leaving Dismiss on a row of its own.
+        <span className="ml-auto flex shrink-0 gap-2">
           {!hideAccept ? (
             <button
               className="btn-secondary px-2 py-1"
@@ -549,7 +550,7 @@ export function ProposalInspector({
           <button className="btn-secondary px-2 py-1" onClick={() => onDismiss(proposal.key)} disabled={disabled}>
             Dismiss
           </button>
-        </>
+        </span>
       )}
       {invalidReason ? <span className="w-full text-[11px] text-red-600 dark:text-red-400">{invalidReason}</span> : null}
       {notice && !invalidReason ? <span className="w-full text-[11px] text-ink-500">{notice}</span> : null}

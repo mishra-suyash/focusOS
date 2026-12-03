@@ -203,7 +203,7 @@ function DayPlannerContent() {
     <>
       <SectionHeader title="Day" eyebrow={friendlyDate(dateKey)}>
         <div className="flex items-center gap-2">
-          <input className="input max-w-48" type="date" value={dateKey} onChange={(event) => event.target.value && setDateKey(event.target.value)} />
+          <input className="input min-w-0 max-w-48" type="date" value={dateKey} onChange={(event) => event.target.value && setDateKey(event.target.value)} />
           <button
             className="btn-secondary py-1.5 text-xs"
             onClick={() => user && (day?.dayOff ? clearDayOff(user.uid, dateKey) : setDayOff(user.uid, dateKey))}
@@ -308,8 +308,8 @@ function DayPlannerContent() {
         ) : null}
         {/* plan/21 F1 — suggestions for this date: not on the timeline below until accepted. */}
         <BlockProposalsCard dateKey={dateKey} daySaved={Boolean(schedule)} fixedSlots={wantedLockedSlots} />
-        <section className="card p-5">
-          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <section className="card p-3 sm:p-5">
+          <div className="mb-3 flex flex-col gap-3 sm:mb-5 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <h2 className="text-lg font-semibold">24-hour timeline</h2>
               <p className="mt-1 text-sm text-ink-500">Gaps are allowed as implicit free time. Overlaps are blocked.</p>

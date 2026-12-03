@@ -1757,18 +1757,19 @@ function PlanWeekContent() {
     <>
       <SectionHeader title="Weekly planning" eyebrow={`Week of ${weekStart}`} />
 
-      <div className="card sticky top-16 z-10 mb-6 flex flex-wrap items-center justify-between gap-3 p-4">
-        <div>
+      <div className="card sticky top-16 z-10 mb-6 flex items-center justify-between gap-3 p-3 sm:p-4">
+        <div className="min-w-0 flex-1">
           <p className="text-sm text-ink-500">
             <span className="font-semibold text-ink-950 dark:text-ink-50">{formatHours(totals.toPlace)}</span> to place, of{" "}
             {formatHours(capacity.freeMinutes)} free{weekStart <= todayK ? " from now" : ""}
-            <span className="ml-2 text-xs">
+            {/* The breakdown is detail: on a phone the sticky bar stays one short line plus Commit. */}
+            <span className="ml-2 hidden text-xs sm:inline">
               · {formatHours(totals.placed)} placed
               {totals.dismissed > 0 ? ` · ${formatHours(totals.dismissed)} dismissed` : ""} · {formatHours(totals.ask)} asked in all
               {goalMinutes > 0 ? ` · plus ${formatHours(goalMinutes)} of goal hours you plan yourself` : ""}
             </span>
           </p>
-          <div className="mt-1 h-1.5 w-48 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
+          <div className="mt-1 h-1.5 w-full max-w-48 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
             <div
               className={`h-full ${toPlacePct > 100 ? "bg-red-500" : toPlacePct > 85 ? "bg-amber-500" : "bg-moss-600"}`}
               style={{ width: `${Math.min(100, toPlacePct)}%` }}
@@ -1780,7 +1781,7 @@ function PlanWeekContent() {
             </p>
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
           {committed && !replan ? (
             <button className="btn-secondary" onClick={() => startReplan("manual")} title={weekIsCurrent ? "Lay out the rest of this week again from now" : "Lay out this week again"}>
               {weekIsCurrent ? "Replan from today" : "Replan this week"}
@@ -1818,9 +1819,9 @@ function PlanWeekContent() {
       ) : null}
 
       <ModuleGate moduleId="weeklyCheckin">
-        <section className="card mb-6 max-w-4xl p-5">
+        <section className="card mb-6 max-w-4xl p-4 sm:p-5">
           <h2 className="mb-3 text-base font-semibold">1. Look back — week of {priorWeekStart}</h2>
-          <div className="mb-4 grid gap-3 sm:grid-cols-4">
+          <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
             <Stat label="Done vs planned" value={`${formatHours(lookbackDone)} / ${formatHours(lookbackPlanned)}`} />
             <Stat label="On-track / behind days" value={`${onTrackDays} / ${behindDays}`} />
             <Stat label="Days off" value={`${priorWeekDaysOff}`} />
@@ -1881,9 +1882,10 @@ function PlanWeekContent() {
         </section>
       </ModuleGate>
 
-      <section className="card mb-6 max-w-5xl overflow-x-auto p-5">
+      <section className="card mb-6 max-w-5xl p-4 sm:p-5">
         <h2 className="mb-3 text-base font-semibold">2. The week already contains</h2>
-        <div className="grid grid-cols-7 gap-2 text-xs">
+        {/* Seven columns only where seven fit; a phone gets two per row, so titles stay readable. */}
+        <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4 xl:grid-cols-7">
           {weekDateKeys.map((d, i) => {
             const anchor = weeklyPlanningSlotForDate(settings.weeklyPlanning, d);
             const classes = isBreakMode(terms, d) ? [] : courseSlotsForDate(courses, d);
@@ -1893,7 +1895,7 @@ function PlanWeekContent() {
             const external = (schedules.find((s) => s.dateKey === d)?.slots ?? []).filter((s) => s.type === "external");
             const dayOff = weekDayDocs.get(d)?.dayOff;
             return (
-              <div key={d} className={`min-h-32 rounded-md border p-2 ${dayOff ? "border-ink-300 bg-ink-50 dark:border-ink-700 dark:bg-ink-900" : "border-ink-200 dark:border-ink-800"}`}>
+              <div key={d} className={`rounded-md border p-2 xl:min-h-32 ${dayOff ? "border-ink-300 bg-ink-50 dark:border-ink-700 dark:bg-ink-900" : "border-ink-200 dark:border-ink-800"}`}>
                 <div className="mb-1 flex items-center justify-between gap-1">
                   <p className="font-medium">{DAY_LABELS[i]} {d.slice(5)}</p>
                   <button
@@ -1946,7 +1948,7 @@ function PlanWeekContent() {
         </p>
       </section>
 
-      <section className="card mb-6 max-w-5xl p-5">
+      <section className="card mb-6 max-w-5xl p-4 sm:p-5">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">2.5 What&apos;s coming</h2>
           <label className="flex items-center gap-2 text-xs text-ink-500">
@@ -2074,7 +2076,7 @@ function PlanWeekContent() {
         )}
       </section>
 
-      <section className="card mb-6 max-w-5xl p-5">
+      <section className="card mb-6 max-w-5xl p-4 sm:p-5">
         <h2 className="mb-3 text-base font-semibold">3. Set this week&apos;s hours</h2>
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-ink-500">
           <span>Working window</span>
@@ -2336,7 +2338,7 @@ function PlanWeekContent() {
         </div>
       </section>
 
-      <section className="card mb-6 max-w-6xl p-5">
+      <section className="card mb-6 max-w-6xl p-4 sm:p-5">
         <h2 className="mb-1 text-base font-semibold">4. Assign the week</h2>
         <p className="mb-3 text-xs text-ink-500">
           Drag a sitting to a different day or time, or use the list below — both do the same thing. Nothing is written to a day

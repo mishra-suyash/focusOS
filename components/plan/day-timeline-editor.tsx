@@ -502,7 +502,7 @@ export function DayTimelineEditor({
         <span>
           Deep work {formatMinutes(deepWorkMinutes)} · Planned {formatMinutes(plannedMinutes)} · Free {formatMinutes(freeMinutes)}
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SaveStatusPill status={status} onRetry={() => scheduleSave(slots)} />
           <button className="btn-secondary px-2 py-1.5" onClick={undo} disabled={!canUndo} aria-label="Undo">
             <Undo2 className="h-3.5 w-3.5" />
@@ -523,20 +523,13 @@ export function DayTimelineEditor({
             <Eraser className="h-3.5 w-3.5" />
             Clear all
           </button>
-          <button
-            className="btn-secondary py-1.5 text-xs"
-            onClick={() => (day?.dayOff ? clearDayOff(uid, dateKey) : setDayOff(uid, dateKey))}
-            title={day?.dayOff ? "Undo — this is a working day" : "Mark this date as a day off"}
-          >
-            {day?.dayOff ? "Undo day off" : "Day off"}
-          </button>
           {isToday ? (
             <div className="relative">
               <button className="btn-secondary py-1.5 text-xs" onClick={() => setShiftMenuOpen((open) => !open)}>
                 Running late?
               </button>
               {shiftMenuOpen ? (
-                <div className="absolute right-0 top-full z-20 mt-1 w-56 space-y-2 rounded-md border border-ink-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-900">
+                <div className="fixed inset-x-4 top-24 z-40 space-y-2 rounded-md sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:z-20 sm:mt-1 sm:w-56 border border-ink-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-900">
                   <p className="text-xs text-ink-500">Push the blocks still ahead of you later. Classes, meetings and routine stay put.</p>
                   <div className="flex gap-2">
                     <button className="btn-secondary flex-1 py-1 text-xs" onClick={() => handleShiftRestOfDay(15)}>
@@ -574,7 +567,7 @@ export function DayTimelineEditor({
               Apply template
             </button>
             {applyTemplateOpen ? (
-              <div className="absolute right-0 top-full z-20 mt-1 w-64 space-y-2 rounded-md border border-ink-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-900">
+              <div className="fixed inset-x-4 top-24 z-40 space-y-2 rounded-md sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:z-20 sm:mt-1 sm:w-64 border border-ink-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-900">
                 <select className="input" value={applyTemplateId} onChange={(event) => setApplyTemplateId(event.target.value)}>
                   <option value="" disabled>
                     Select template
@@ -601,7 +594,7 @@ export function DayTimelineEditor({
               Save as template
             </button>
             {saveTemplateOpen ? (
-              <div className="absolute right-0 top-full z-20 mt-1 w-64 space-y-2 rounded-md border border-ink-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-900">
+              <div className="fixed inset-x-4 top-24 z-40 space-y-2 rounded-md sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:z-20 sm:mt-1 sm:w-64 border border-ink-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-900">
                 <input className="input" value={templateName} onChange={(event) => setTemplateName(event.target.value)} placeholder="Template name" />
                 <textarea
                   className="input min-h-16"
