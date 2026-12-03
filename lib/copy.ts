@@ -15,7 +15,10 @@ export interface CopyEntry {
 }
 
 export const copy = {
-  workload: { label: "Workload", hint: "How much you've done today compared with what today asked for" },
+  workload: {
+    label: "Workload",
+    hint: "How much you've done today compared with what today asked for. While the day is running it shows pace: what you've done against the planned sittings that have already ended, so a morning that keeps to the plan reads on pace. The bar's tick marks where the plan says you'd be by now. When the day closes, the full-day number is what's recorded."
+  },
   planned: { label: "Planned" },
   done: { label: "Done" },
   catchUpHours: { label: "Catch-up hours", hint: "Planned work you didn't get to over the last two weeks (since you last cleared it)" },

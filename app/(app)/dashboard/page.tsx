@@ -29,6 +29,7 @@ import { ReadingNowCard } from "@/components/reading-now-card";
 import { useAuth } from "@/components/auth-provider";
 import { useCourseCheckpoints } from "@/hooks/use-course-checkpoints";
 import { useDay } from "@/hooks/use-day";
+import { useWorkloadPace } from "@/hooks/use-live-load-index";
 import { useNextAction } from "@/hooks/use-next-action";
 import { useRevisionCounts } from "@/hooks/use-revision-counts";
 import { useUserCollection } from "@/hooks/use-user-collection";
@@ -113,6 +114,8 @@ function DashboardContent() {
     isDayOff: Boolean(day?.dayOff),
     ...loadIndexScope(settings)
   });
+  // Same pace the floating widget shows (useLiveWorkload): against the sittings that have ended.
+  const workloadPace = useWorkloadPace(today, loadIndex, dailySchedule?.slots ?? [], Boolean(day?.dayOff));
   const chronologicalLI = [...recentDays].filter((d) => d.loadIndex).sort((a, b) => (a.date < b.date ? -1 : 1));
   // Catch-up counts only days after the last clear; the streak still reads every day.
   const debtHours = computeDebtHours(daysSinceCatchUpClear(chronologicalLI, settings.catchUpClearedOn).map((d) => d.loadIndex!));
@@ -458,6 +461,7 @@ function DashboardContent() {
           {widgets.has("workload") ? (
             <LoadIndexWidget
               snapshot={loadIndex}
+              pace={workloadPace}
               debtHours={widgets.has("catchUpHours") ? debtHours : undefined}
               streak={liStreak}
               dayOff={Boolean(day?.dayOff)}

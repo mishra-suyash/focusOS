@@ -7,9 +7,10 @@ import { SoundscapeToggle } from "@/components/soundscape-mixer";
 import { useFocusSession } from "@/components/focus-session-provider";
 import { useWorkdaySession } from "@/components/workday-session-provider";
 import { useCurrentMinute } from "@/hooks/use-current-minute";
+import { paceBandLabels } from "@/lib/workload-pace";
 import { useDayReadout } from "@/hooks/use-day-readout";
 import { useFeatures } from "@/hooks/use-features";
-import { useLiveLoadIndex } from "@/hooks/use-live-load-index";
+import { useLiveWorkload } from "@/hooks/use-live-load-index";
 import { useNextAction } from "@/hooks/use-next-action";
 import { useTimerPrimary } from "@/hooks/use-timer-primary";
 import { useUserSettings } from "@/hooks/use-user-settings";
@@ -53,7 +54,7 @@ export function FloatingWidgetContent({ pipWindow }: { pipWindow: Window }) {
   }, [pipWindow, running, syncClock]);
   const dayReadout = useDayReadout(today);
   const { reminder, acknowledgeReminder, dismissReminder } = useWorkdaySession();
-  const loadIndex = useLiveLoadIndex(today);
+  const { snapshot: loadIndex, pace: workloadPace } = useLiveWorkload(today);
   // §10 — re-derived off the same minute-tick hook the day's "now" markers already use, so this
   // needs no interval of its own; the PiP portal shares the parent document's React tree, so the
   // hook works here unchanged.
@@ -149,8 +150,15 @@ export function FloatingWidgetContent({ pipWindow }: { pipWindow: Window }) {
 
       {items.has("loadIndex") && isEnabled("workload") ? (
         <section className="card p-3 text-sm">
-          <p className="label">Workload</p>
-          <p className="mt-0.5 text-xl font-semibold">{loadIndex.value.toFixed(2)}</p>
+          <p className="label">{workloadPace.mode === "pace" ? "Workload pace" : "Workload"}</p>
+          <p className="mt-0.5 text-xl font-semibold tabular-nums">
+            {workloadPace.mode === "pace" ? (workloadPace.value == null ? "—" : workloadPace.value.toFixed(2)) : loadIndex.value.toFixed(2)}
+          </p>
+          {workloadPace.mode === "pace" ? (
+            <p className="text-xs text-ink-500">
+              {loadIndex.actualMinutes}m of {workloadPace.plannedSoFarMinutes}m so far · {workloadPace.band ? paceBandLabels[workloadPace.band] : "not started yet"}
+            </p>
+          ) : null}
         </section>
       ) : null}
 

@@ -3,7 +3,8 @@
 /**
  * plan/19 §4.1/§5.3 — Settings → Connected apps. Shows every Claude connection to this account (OAuth
  * approvals from claude.ai and personal access tokens for Claude Code), lets the person revoke any of
- * them, make a token, and see the last 50 changes Claude made, with what each field was before.
+ * them, make a token, and see the changes Claude made, with what each field was before: the 5 most
+ * recent first, "Show more" for older ones (fetched 50 at a time once the loaded ones run out).
  */
 import { Copy, Plug } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -37,7 +38,11 @@ interface Data {
   mcpUrl: string;
   connections: Connection[];
   activity: ActivityEntry[];
+  hasMoreActivity?: boolean;
 }
+
+const ACTIVITY_FIRST = 5;
+const ACTIVITY_STEP = 10;
 
 function when(iso?: string) {
   return iso ? new Date(iso).toLocaleString() : "never";
@@ -77,6 +82,8 @@ export function ConnectedAppsSettings() {
   const [newToken, setNewToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [openActivity, setOpenActivity] = useState<string | null>(null);
+  const [shownActivity, setShownActivity] = useState(ACTIVITY_FIRST);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const call = useCallback(
     async (method: "GET" | "POST" | "DELETE", query = "", body?: unknown) => {
@@ -103,6 +110,23 @@ export function ConnectedAppsSettings() {
   useEffect(() => {
     if (user) load();
   }, [user, load]);
+
+  async function showMoreActivity() {
+    if (!data) return;
+    const next = shownActivity + ACTIVITY_STEP;
+    if (next > data.activity.length && data.hasMoreActivity) {
+      setLoadingMore(true);
+      try {
+        const last = data.activity[data.activity.length - 1];
+        const page = (await call("GET", `?activityBefore=${encodeURIComponent(last.at)}`)) as Pick<Data, "activity" | "hasMoreActivity">;
+        setData((current) => (current ? { ...current, activity: [...current.activity, ...page.activity], hasMoreActivity: page.hasMoreActivity } : current));
+      } catch (err) {
+        setError((err as Error).message);
+      }
+      setLoadingMore(false);
+    }
+    setShownActivity(next);
+  }
 
   async function createToken() {
     setBusy(true);
@@ -178,6 +202,22 @@ export function ConnectedAppsSettings() {
                 ))}
               </ul>
             )}
+            {data.activity.length > shownActivity || data.hasMoreActivity ? (
+              <div className="mt-1 flex items-center gap-3 text-xs">
+                <button className="text-ink-500 underline disabled:opacity-50" onClick={showMoreActivity} disabled={loadingMore}>
+                  {loadingMore ? "Loading…" : "Show more"}
+                </button>
+                {shownActivity > ACTIVITY_FIRST ? (
+                  <button className="text-ink-500 underline" onClick={() => setShownActivity(ACTIVITY_FIRST)}>
+                    Show fewer
+                  </button>
+                ) : null}
+              </div>
+            ) : shownActivity > ACTIVITY_FIRST ? (
+              <button className="mt-1 text-xs text-ink-500 underline" onClick={() => setShownActivity(ACTIVITY_FIRST)}>
+                Show fewer
+              </button>
+            ) : null}
           </div>
 
           {data.access.ok ? (
@@ -216,7 +256,7 @@ export function ConnectedAppsSettings() {
               <p className="mt-1 text-sm text-ink-500">No changes yet.</p>
             ) : (
               <ul className="mt-1 divide-y divide-ink-100 text-sm dark:divide-ink-800">
-                {data.activity.map((entry) => (
+                {data.activity.slice(0, shownActivity).map((entry) => (
                   <li key={entry.id} className="py-2">
                     <button className="w-full text-left" onClick={() => setOpenActivity(openActivity === entry.id ? null : entry.id)} aria-expanded={openActivity === entry.id}>
                       <span className="font-medium">{describe(entry)}</span>
@@ -229,6 +269,22 @@ export function ConnectedAppsSettings() {
                 ))}
               </ul>
             )}
+            {data.activity.length > shownActivity || data.hasMoreActivity ? (
+              <div className="mt-1 flex items-center gap-3 text-xs">
+                <button className="text-ink-500 underline disabled:opacity-50" onClick={showMoreActivity} disabled={loadingMore}>
+                  {loadingMore ? "Loading…" : "Show more"}
+                </button>
+                {shownActivity > ACTIVITY_FIRST ? (
+                  <button className="text-ink-500 underline" onClick={() => setShownActivity(ACTIVITY_FIRST)}>
+                    Show fewer
+                  </button>
+                ) : null}
+              </div>
+            ) : shownActivity > ACTIVITY_FIRST ? (
+              <button className="mt-1 text-xs text-ink-500 underline" onClick={() => setShownActivity(ACTIVITY_FIRST)}>
+                Show fewer
+              </button>
+            ) : null}
           </div>
         </div>
       )}

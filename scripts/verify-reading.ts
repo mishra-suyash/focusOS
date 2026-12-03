@@ -239,7 +239,8 @@ const read = (outcome: string, extra: Record<string, unknown> = {}) => done({ ou
   check("Back from the shelf: only dates that have come", sections.backFromShelf.map((p) => p.id).join() === "back");
   check("Inbox listed; dropped nowhere", sections.inbox.map((p) => p.id).join() === "in");
   const empty = readingPickerSections([paper({ id: "done", pass1: skim("done") })], [], "2026-10-12");
-  check("a library with nothing to read yields empty sections (→ Find a paper)", Object.values(empty).every((list) => list.length === 0));
+  check("a library with nothing to read yields empty reading sections (→ Find a paper)", [empty.continueReading, empty.upNext, empty.backFromShelf, empty.inbox].every((list) => list.length === 0));
+  check("a finished paper is offered under Finished", empty.finished.map((p) => p.id).join() === "done");
 
   const WEEK = ["2026-10-12", "2026-10-13", "2026-10-14", "2026-10-15", "2026-10-16", "2026-10-17", "2026-10-18"];
   const s = (id: string, minutes: number, day: string, extra: Partial<PomodoroSession> = {}) =>

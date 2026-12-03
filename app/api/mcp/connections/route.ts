@@ -51,19 +51,28 @@ function connectionsOf(tokens: { record: TokenRecord }[]): Connection[] {
   return list.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+const ACTIVITY_PAGE = 50;
+
+/** One page of "What Claude changed", newest first; `before` (an `at` ISO stamp) continues an earlier page. */
+async function activityPage(uid: string, before?: string) {
+  let query = userCol(uid, "mcpActivity").orderBy("at", "desc");
+  if (before) query = query.startAfter(before);
+  const snap = await query.limit(ACTIVITY_PAGE + 1).get();
+  const docs = snap.docs.slice(0, ACTIVITY_PAGE);
+  return { activity: docs.map((doc) => ({ id: doc.id, ...doc.data(), result: undefined })), hasMoreActivity: snap.size > ACTIVITY_PAGE };
+}
+
 export async function GET(request: Request) {
   const auth = await verifyActiveUser(request);
   if ("error" in auth) return auth.error;
-  const [access, tokens, activity] = await Promise.all([
-    mcpAccess(auth.uid),
-    listUserTokens(auth.uid),
-    userCol(auth.uid, "mcpActivity").orderBy("at", "desc").limit(50).get()
-  ]);
+  const before = new URL(request.url).searchParams.get("activityBefore");
+  if (before) return NextResponse.json(await activityPage(auth.uid, before));
+  const [access, tokens, page] = await Promise.all([mcpAccess(auth.uid), listUserTokens(auth.uid), activityPage(auth.uid)]);
   return NextResponse.json({
     access: access.ok ? { ok: true } : { ok: false, reason: access.reason },
     mcpUrl: mcpResourceUrl(publicOrigin(request)),
     connections: connectionsOf(tokens),
-    activity: activity.docs.map((doc) => ({ id: doc.id, ...doc.data(), result: undefined }))
+    ...page
   });
 }
 

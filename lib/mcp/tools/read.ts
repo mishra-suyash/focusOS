@@ -26,6 +26,7 @@ import { buildReviewQueue, DEFAULT_MAX_REVISION_MINUTES_PER_DAY, DEFAULT_MAX_REV
 import { getActiveSlot, getNextSlot, minutesFromTime, slotDuration, sortedSlots } from "@/lib/schedule";
 import { pastBlockOutcome, sittingPlannedMinutes, slotCoverageMinutes } from "@/lib/tracking";
 import { getActiveTerm } from "@/lib/terms";
+import { computeWorkloadPace, paceBandLabels, type WorkloadPace } from "@/lib/workload-pace";
 import { sittingBounds } from "@/lib/timeline";
 import type {
   Annotation,
@@ -111,6 +112,24 @@ async function catchUpBreakdown(ctx: ToolContext, history: { date: string; requi
       .map(({ slot, outcome }) => compact({ title: slot.title, time: `${slot.startTime}–${slot.endTime}`, outcome, plannedMinutes: sittingPlannedMinutes(slot), loggedMinutes: slotCoverageMinutes(slot, daySessions) || undefined }));
     return compact({ date: day.date, requiredMinutes: day.requiredMinutes, actualMinutes: day.actualMinutes, shortfallMinutes: day.requiredMinutes - day.actualMinutes, unworkedBlocks: unworked });
   });
+}
+
+/** The app's Workload card while the day runs (lib/workload-pace.ts), in the words the card uses. */
+function workloadPaceView(pace: WorkloadPace) {
+  if (pace.mode === "final") {
+    return { mode: "final", note: "No planned sitting is still to come, so the full-day value above is the reading." };
+  }
+  return {
+    mode: "pace",
+    value: pace.value,
+    bandLabel: pace.band ? paceBandLabels[pace.band] : "Not started yet",
+    plannedSoFarMinutes: pace.plannedSoFarMinutes,
+    plannedMinutes: pace.plannedMinutes,
+    unplannedTargetMinutes: pace.unplannedMinutes,
+    forecastValue: pace.forecastValue,
+    forecastBandLabel: loadIndexBandLabels[pace.forecastBand],
+    how: "What the app's Workload card shows while the day runs: actual ÷ planned-so-far, where planned-so-far = minutes of planned sittings whose end time has passed (or, with nothing planned, the day's ask spread over the working hours). Null until a sitting has ended. unplannedTargetMinutes = required minutes no block is booked toward (not in pace). forecastValue = end-of-day Workload if every remaining sitting is done as planned. The stored end-of-day value (value/band above) is unchanged and is what catch-up hours and the streak use."
+  };
 }
 
 export async function buildOverview(ctx: ToolContext, date?: string) {
@@ -204,6 +223,15 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
       ? {
           ...workload.snapshot,
           bandLabel: loadIndexBandLabels[loadIndexBand(workload.snapshot.value)],
+          pace: workloadPaceView(
+            computeWorkloadPace({
+              snapshot: workload.snapshot,
+              slots: workload.schedule?.slots ?? [],
+              nowMinute: !date && today === frame.scheduleDay ? minute : undefined,
+              isDayOff: Boolean(workload.day?.dayOff),
+              workingWindow: settings.workingWindow
+            })
+          ),
           onTrackStreakDays: computeLoadIndexStreak(history),
           catchUpHours14Days: computeDebtHours(daysSinceCatchUpClear(historyDays, settings.catchUpClearedOn).map((d) => d.loadIndex!)),
           catchUpClearedOn: settings.catchUpClearedOn ? `${settings.catchUpClearedOn} (the person cleared catch-up hours; only later days count)` : undefined,

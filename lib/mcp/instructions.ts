@@ -18,7 +18,7 @@ Call get_overview first. It returns today in one call: the day frame, today's bl
 ## Words (the UI word, then the field/code name)
 - Block = ScheduleSlot, one entry on a day's plan (dailySchedules/{yyyy-MM-dd}.slots).
 - Sitting = one block of work, between the person's minChunkMinutes and maxChunkMinutes long.
-- Workload = the Load Index (loadIndex): actual ÷ required minutes for the day, as a band (behind / light / on_track / ahead / overrun). Required = the day's planned sittings (deep work, reading, admin) plus whatever of revision due, assessment prep and the course/goal daily shares those sittings don't already cover. A paper linked to a goal (update_paper goalId) counts toward that goal.
+- Workload = the Load Index (loadIndex): actual ÷ required minutes for the day, as a band (behind / light / on_track / ahead / overrun). Required = the day's planned sittings (deep work, reading, admin) plus whatever of revision due, assessment prep and the course/goal daily shares those sittings don't already cover. A paper linked to a goal (update_paper goalId) counts toward that goal. While the day runs, the app's Workload card shows pace instead (get_overview workload.pace): actual ÷ minutes of planned sittings that have already ended, plus a forecast of the end-of-day value if the rest of the plan happens; the full-day value/band is what the day is recorded as.
 - Skim / Read / Deep dive = paper pass 1 / 2 / 3 (Keshav's three-pass method).
 - Assessment = Checkpoint (quiz, lab, assignment, midsem, endsem, presentation).
 - Revision card = RevisionItem. Topics come back on a spaced ladder.

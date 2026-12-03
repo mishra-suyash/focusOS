@@ -104,5 +104,18 @@ export function useReadingSitting() {
     return "started" as const;
   }
 
-  return { startSitting, startFindPaper, openPaper, running: focus.focusInProgress, runningPaperId: focus.paperId };
+  /** A reading sitting on something outside the library (a book chapter, docs, a blog post): reading
+   *  time for the habit and the block, with no paper or pass behind it. */
+  function startOtherReading(label: string, opts: { slotId?: string; minutes?: number } = {}) {
+    if (focus.focusInProgress) return "busy" as const;
+    focus.startFocus({
+      label: `Reading: ${label}`,
+      category: "reading",
+      slotId: opts.slotId,
+      minutes: opts.minutes ?? habitMinutes
+    });
+    return "started" as const;
+  }
+
+  return { startSitting, startFindPaper, startOtherReading, openPaper, running: focus.focusInProgress, runningPaperId: focus.paperId };
 }

@@ -472,6 +472,18 @@ export function sittingMinutesFor(params: {
   return Math.min(habitMinutes, Math.max(minChunkMinutes, left));
 }
 
+/** How a finished paper finished, in the picker's words: "Read · grasped", "Skim was enough", "Deep dive done". */
+export function finishedPaperLabel(paper: Pick<Paper, "pass1" | "pass2" | "pass3">): string {
+  if (paper.pass3?.status === "done") return "Deep dive done";
+  if ((paper.pass2?.output as Pass2Output | undefined)?.outcome === "grasped") return "Read · grasped";
+  return "Skim was enough";
+}
+
+/** A finished paper can still be taken to a Deep dive (opt-in, never owed) until one is done. */
+export function canDeepDive(paper: Pick<Paper, "pass2" | "pass3">): boolean {
+  return paper.pass2?.status === "done" && paper.pass3?.status !== "done";
+}
+
 /** plan/17 §5.4 — where the reader records the page you're on, for the end-of-sitting check-in. */
 export const READER_PAGE_STORAGE_PREFIX = "focusos-reader-page:";
 
@@ -484,6 +496,9 @@ export interface ReadingPickerSections {
   backFromShelf: Paper[];
   /** Captured, not yet triaged. */
   inbox: Paper[];
+  /** Finished papers (a Read that grasped it, a Skim that was enough, a Deep dive done), most
+   *  recently read first: still worth a sitting to revisit, and the way into an opt-in Deep dive. */
+  finished: Paper[];
 }
 
 /**
@@ -506,7 +521,10 @@ export function readingPickerSections(papers: Paper[], sessions: Pick<PomodoroSe
     .filter((paper) => isBackFromShelf(paper, todayKey))
     .sort((a, b) => ((paperShelfDate(a) ?? "") < (paperShelfDate(b) ?? "") ? -1 : 1));
   const inbox = papers.filter((paper) => derivePaperStatus(paper) === "inbox").sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
-  return { continueReading, upNext, backFromShelf, inbox };
+  const finished = papers
+    .filter((paper) => derivePaperStatus(paper) === "read")
+    .sort((a, b) => (recency(a) < recency(b) ? 1 : recency(a) > recency(b) ? -1 : 0));
+  return { continueReading, upNext, backFromShelf, inbox, finished };
 }
 
 type ReadingSession = Pick<PomodoroSession, "id" | "mode" | "minutes" | "completedAt" | "paperId" | "findPaper" | "category" | "slotId">;

@@ -1,7 +1,7 @@
 "use client";
 
 import { orderBy } from "firebase/firestore";
-import { Search, X } from "lucide-react";
+import { Library, Search, X } from "lucide-react";
 import { createContext, useContext, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { ReadingGoalChips } from "@/components/reading-goal-chips";
@@ -13,9 +13,13 @@ import { createPaper, updatePaper } from "@/lib/firestore";
 import { inboxPaper, looksLikeLink } from "@/lib/paper-capture";
 import { harvestedSuggestions } from "@/lib/papergroups";
 import {
+  canDeepDive,
   canStartReading,
+  cleanPaperTitle,
   DEFAULT_SHELF_DAYS,
+  derivePaperStatus,
   dropPatch,
+  finishedPaperLabel,
   isActivePaper,
   nextReadingPass,
   PASS_LABELS,
@@ -60,7 +64,9 @@ export function ReadingPickerProvider({ children }: { children: React.ReactNode 
       if (result === "needsGoal") setOptions({ slotId: slot.id, minutes: ctx.minutes, focusPaperId: paper.id });
       return;
     }
-    setOptions({ slotId: slot.id, minutes: ctx.minutes });
+    // A block pinned to a paper that's finished (a "Revise: …" sitting) or shelved still names the
+    // paper: put it first rather than making the person hunt for it.
+    setOptions({ slotId: slot.id, minutes: ctx.minutes, ...(paper ? { focusPaperId: paper.id } : {}) });
   }
 
   return (
@@ -79,30 +85,40 @@ export function useReadingPicker() {
 }
 
 const MAX_ROWS = 5;
+/** Finished papers listed by default; the rest are a search away under "Other". */
+const MAX_FINISHED = 5;
+/** Finished papers shown before "Show all": always visible, never cut by MAX_ROWS. */
+const FINISHED_SHOWN = 3;
 
 /**
  * plan/17 §5.3 — "What should I read?". Asked when a sitting starts, not when it's planned, so the
  * habit never waits on the library: Continue, then Up next, then papers back from the shelf, then
- * suggestions harvested from your own reading, then the inbox — and when every section is empty, the
- * sitting becomes "Find a paper", a first-class way to spend reading time.
+ * suggestions harvested from your own reading, then papers you've finished (to revisit, or to take
+ * to a Deep dive), then the inbox — and when every section is empty, the sitting becomes "Find a
+ * paper", a first-class way to spend reading time. "Other" reaches anything else: any paper in the
+ * library by search, or reading that isn't a paper at all.
  */
 function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onClose: () => void }) {
   const { user } = useAuth();
   const { settings } = useUserSettings();
-  const { startSitting, startFindPaper, running } = useReadingSitting();
+  const { startSitting, startFindPaper, startOtherReading, running } = useReadingSitting();
   const { items: papers, loading: papersLoading } = useUserCollection<Paper>("papers", useMemo(() => [orderBy("createdAt", "desc")], []));
   const { items: sessions } = useUserCollection<PomodoroSession>("pomodoroSessions", useMemo(() => [orderBy("completedAt", "desc")], []));
   const { items: groups } = useUserCollection<PaperGroup>("paperGroups", useMemo(() => [], []));
-  const [goalFor, setGoalFor] = useState<string | null>(options.focusPaperId ?? null);
-  const [mode, setMode] = useState<"pick" | "find">("pick");
+  // The goal chips open on a row only when a Start asked for them; the pinned "This sitting" row
+  // shows them by itself when its Skim needs a goal (PaperRow's needsGoal), never for a finished paper.
+  const [goalFor, setGoalFor] = useState<string | null>(null);
+  const [focusId, setFocusId] = useState<string | undefined>(options.focusPaperId);
+  const [mode, setMode] = useState<"pick" | "find" | "other">("pick");
   const [showAll, setShowAll] = useState(false);
   const [message, setMessage] = useState("");
   const today = todayKey();
 
   const sections = readingPickerSections(papers, sessions, today);
   const suggestions = harvestedSuggestions(papers, groups).slice(0, 3);
-  const focus = options.focusPaperId ? papers.find((paper) => paper.id === options.focusPaperId) : undefined;
-  const rows: { section: string; paper?: Paper; suggestion?: (typeof suggestions)[number] }[] = [
+  const focus = focusId ? papers.find((paper) => paper.id === focusId) : undefined;
+  type Row = { section: string; paper?: Paper; suggestion?: (typeof suggestions)[number] };
+  const rows: Row[] = [
     ...(focus ? [{ section: "This sitting", paper: focus }] : []),
     ...sections.continueReading.filter((paper) => paper.id !== focus?.id).map((paper) => ({ section: "Continue", paper })),
     ...sections.upNext.filter((paper) => paper.id !== focus?.id).map((paper) => ({ section: "Up next", paper })),
@@ -110,14 +126,23 @@ function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onC
     ...suggestions.map((suggestion) => ({ section: "Suggested from your reading", suggestion })),
     ...sections.inbox.map((paper) => ({ section: "Inbox", paper }))
   ];
-  const visible = showAll ? rows : rows.slice(0, MAX_ROWS);
-  const empty = !papersLoading && rows.length === 0;
+  // Finished papers sit after the rest and outside MAX_ROWS, so a full Continue list can't push them
+  // behind "Show all".
+  const finished = sections.finished.filter((paper) => paper.id !== focus?.id).slice(0, MAX_FINISHED);
+  const finishedRows: Row[] = finished.slice(0, showAll ? MAX_FINISHED : FINISHED_SHOWN).map((paper) => ({ section: "Finished — revisit", paper }));
+  const visible = [...(showAll ? rows : rows.slice(0, MAX_ROWS)), ...finishedRows];
+  const total = rows.length + finished.length;
+  const canExpand = rows.length > MAX_ROWS || finished.length > FINISHED_SHOWN;
+  const empty = !papersLoading && rows.length === 0 && finished.length === 0;
 
-  async function start(paper: Paper) {
+  async function start(paper: Paper, opts: { deepDive?: boolean } = {}) {
     setMessage("");
-    const result = await startSitting({ paper, library: papers, sessions, slotId: options.slotId, minutes: options.minutes });
+    const result = await startSitting({ paper, library: papers, sessions, slotId: options.slotId, minutes: options.minutes, deepDive: opts.deepDive });
     if (result === "needsGoal") {
+      // Picked from "Other": bring it back to the list as this sitting's paper, where the goal chips are.
+      setFocusId(paper.id);
       setGoalFor(paper.id);
+      setMode("pick");
       return;
     }
     if (result === "busy") {
@@ -141,6 +166,24 @@ function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onC
     await start({ ...paper, ...patch } as Paper);
   }
 
+  /** "Other": start on any paper, whatever state it's in, the way its own section would. */
+  function startAny(paper: Paper) {
+    const status = derivePaperStatus(paper);
+    if (status === "shelved") return readFromShelf(paper);
+    if (status === "inbox") return triage(paper);
+    return start(paper);
+  }
+
+  function readOther(label: string) {
+    setMessage("");
+    const result = startOtherReading(label, { slotId: options.slotId, minutes: options.minutes });
+    if (result === "busy") {
+      setMessage("Another focus session is in progress — finish it first.");
+      return;
+    }
+    onClose();
+  }
+
   /** plan/17 §5.3 — a suggestion becomes a paper and a Skim sitting on it at once ("find and skim"). */
   async function startSuggestion(suggestion: (typeof suggestions)[number]) {
     if (!user) return;
@@ -155,7 +198,7 @@ function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onC
       <div className="card w-full max-w-lg p-5">
         <div className="mb-3 flex items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold">{mode === "find" || empty ? "Find a paper" : "What should I read?"}</h2>
+            <h2 className="text-lg font-semibold">{mode === "find" || empty ? "Find a paper" : mode === "other" ? "Read something else" : "What should I read?"}</h2>
             {options.minutes ? <p className="text-xs text-ink-500">A {options.minutes}-minute sitting.</p> : null}
           </div>
           <button className="btn-secondary px-2 py-1" onClick={onClose} aria-label="Close">
@@ -163,7 +206,9 @@ function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onC
           </button>
         </div>
 
-        {mode === "find" || empty ? (
+        {mode === "other" ? (
+          <OtherReadingPanel papers={papers} onPick={(paper) => void startAny(paper)} onReadOther={readOther} onBack={() => setMode("pick")} />
+        ) : mode === "find" || empty ? (
           <FindPaperPanel
             sources={settings.readingHabit?.sources ?? []}
             libraryEmpty={empty}
@@ -208,7 +253,8 @@ function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onC
                       section={row.section}
                       sessions={sessions}
                       askGoal={goalFor === paper.id}
-                      onStart={() => (row.section === "Back from the shelf" ? readFromShelf(paper) : row.section === "Inbox" ? triage(paper) : start(paper))}
+                      onStart={() => (row.section === "Back from the shelf" ? readFromShelf(paper) : row.section === "Inbox" ? triage(paper) : row.section === "This sitting" ? startAny(paper) : start(paper))}
+                      onDeepDive={() => start(paper, { deepDive: true })}
                       onGoal={(goalKind, goal) => {
                         setGoalFor(null);
                         void start({ ...paper, goal, goalKind });
@@ -220,15 +266,21 @@ function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onC
                 );
               })}
             </div>
-            {rows.length > MAX_ROWS ? (
+            {canExpand ? (
               <button className="mt-2 text-xs text-ink-500 underline" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? "Show fewer" : `Show all ${rows.length}`}
+                {showAll ? "Show fewer" : `Show all ${total}`}
               </button>
             ) : null}
-            <button className="btn-secondary mt-4 w-full py-1.5 text-xs" onClick={() => setMode("find")}>
-              <Search className="h-3.5 w-3.5" />
-              None of these — spend this sitting finding a paper
-            </button>
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <button className="btn-secondary flex-1 py-1.5 text-xs" onClick={() => setMode("other")}>
+                <Library className="h-3.5 w-3.5" />
+                Other paper or reading
+              </button>
+              <button className="btn-secondary flex-1 py-1.5 text-xs" onClick={() => setMode("find")}>
+                <Search className="h-3.5 w-3.5" />
+                None of these — find a paper
+              </button>
+            </div>
           </>
         )}
         {message ? <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">{message}</p> : null}
@@ -243,6 +295,7 @@ function PaperRow({
   sessions,
   askGoal,
   onStart,
+  onDeepDive,
   onGoal,
   onShelveAgain,
   onDrop
@@ -252,6 +305,7 @@ function PaperRow({
   sessions: PomodoroSession[];
   askGoal: boolean;
   onStart: () => void;
+  onDeepDive: () => void;
   onGoal: (goalKind: NonNullable<Paper["goalKind"]>, goal: string) => void;
   onShelveAgain: () => void;
   onDrop: () => void;
@@ -264,7 +318,15 @@ function PaperRow({
       ? `Shelved until ${paperShelfDate(paper)}`
       : section === "Inbox"
         ? "Captured, not looked at yet"
-        : passNo
+        : derivePaperStatus(paper) === "read"
+          ? `${finishedPaperLabel(paper)} · a sitting to revisit it${!paper.fileId ? " · link only" : ""}`
+          : derivePaperStatus(paper) === "shelved"
+            ? `Shelved until ${paperShelfDate(paper)} · starting takes it off the shelf`
+            : derivePaperStatus(paper) === "dropped"
+              ? "Dropped · a sitting to read it anyway"
+              : derivePaperStatus(paper) === "inbox"
+                ? "In your inbox · starting queues it"
+                : passNo
           ? `${PASS_LABELS[passNo]}${logged > 0 ? ` · ${logged}m in` : " next"}${pass?.lastPage ? ` · from p. ${pass.lastPage}` : ""}${!paper.fileId ? " · link only" : ""}`
           : "";
   const needsGoal = passNo === 1 && !canStartReading(paper);
@@ -285,8 +347,13 @@ function PaperRow({
             </button>
           </>
         ) : null}
+        {derivePaperStatus(paper) === "read" && canDeepDive(paper) ? (
+          <button className="px-1 text-xs text-ink-500 underline" onClick={onDeepDive} title="Start a Deep dive (pass 3) on this paper">
+            Deep dive
+          </button>
+        ) : null}
         <button className="btn-primary px-2 py-1 text-xs" onClick={onStart}>
-          {section === "Back from the shelf" ? "Read now" : section === "Inbox" ? "Queue & start" : "Start"}
+          {section === "Back from the shelf" ? "Read now" : section === "Inbox" ? "Queue & start" : derivePaperStatus(paper) === "read" ? "Revisit" : "Start"}
         </button>
       </div>
       {askGoal || (needsGoal && section === "This sitting") ? (
@@ -370,6 +437,83 @@ function FindPaperPanel({
           </button>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+const STATUS_WORDS: Record<string, string> = {
+  reading: "Reading",
+  to_read: "To read",
+  inbox: "Inbox",
+  shelved: "Shelved",
+  dropped: "Dropped",
+  read: "Finished"
+};
+
+/**
+ * "Other": anything the list above didn't offer. Search the whole library (finished, shelved and
+ * dropped papers included; picking one starts it the way its own section would), or name something
+ * that isn't a paper and spend the sitting on it as reading time.
+ */
+function OtherReadingPanel({
+  papers,
+  onPick,
+  onReadOther,
+  onBack
+}: {
+  papers: Paper[];
+  onPick: (paper: Paper) => void;
+  onReadOther: (label: string) => void;
+  onBack: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [other, setOther] = useState("");
+  const q = query.trim().toLowerCase();
+  const matches = papers
+    .filter((paper) => !q || [paper.title, paper.citation, paper.venue, ...(paper.authors ?? [])].some((field) => field?.toLowerCase().includes(q)))
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+    .slice(0, 30);
+  return (
+    <div className="space-y-3 text-sm">
+      <input className="input w-full py-1.5 text-sm" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your papers" autoFocus />
+      <div className="max-h-72 space-y-1 overflow-y-auto">
+        {matches.length === 0 ? <p className="text-xs text-ink-500">{papers.length === 0 ? "Your library is empty." : "No paper matches."}</p> : null}
+        {matches.map((paper) => {
+          const status = derivePaperStatus(paper);
+          const pass = nextReadingPass(paper);
+          const detail =
+            status === "read" ? finishedPaperLabel(paper) : status === "shelved" ? `Shelved until ${paperShelfDate(paper)}` : pass ? `${STATUS_WORDS[status]} · ${PASS_LABELS[pass]} next` : STATUS_WORDS[status];
+          return (
+            <div key={paper.id} className="flex items-center gap-2 rounded-md bg-ink-50 px-3 py-2 dark:bg-ink-800">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{cleanPaperTitle(paper)}</span>
+                <span className="block truncate text-xs text-ink-500">{detail}</span>
+              </span>
+              <button className="btn-primary shrink-0 px-2 py-1 text-xs" onClick={() => onPick(paper)}>
+                {status === "shelved" ? "Read now" : status === "inbox" ? "Queue & start" : status === "read" ? "Revisit" : "Start"}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="border-t border-ink-100 pt-3 dark:border-ink-800">
+        <p className="mb-1 text-xs text-ink-500">Not a paper in your library? Name it and the sitting counts as reading.</p>
+        <div className="flex gap-2">
+          <input
+            className="input min-w-0 flex-1 py-1 text-xs"
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && other.trim() && onReadOther(other.trim())}
+            placeholder="A book chapter, docs, a blog post…"
+          />
+          <button className="btn-primary shrink-0 px-2 py-1 text-xs" onClick={() => onReadOther(other.trim())} disabled={!other.trim()}>
+            Start
+          </button>
+        </div>
+      </div>
+      <button className="text-xs text-ink-500 underline" onClick={onBack}>
+        Back to the list
+      </button>
     </div>
   );
 }
