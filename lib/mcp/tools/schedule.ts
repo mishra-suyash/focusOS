@@ -20,6 +20,7 @@ import { isScoredSitting } from "@/lib/gamify";
 import { actorInput, butlerNever, butlerRefusal, diff, pushCalendar, runWrite, type ActivityChange, type CalendarMode } from "@/lib/mcp/activity";
 import { compact, fail, ok, type ToolContext } from "@/lib/mcp/context";
 import { dayAsOpened } from "@/lib/mcp/day";
+import { blockMoveRefusal } from "@/lib/early-start";
 import { blockView, blocksView, proposalView } from "@/lib/mcp/views";
 import { plannedWorkOf } from "@/lib/planned-work";
 import { freeGaps, pendingProposals, proposalLapsed } from "@/lib/proposals";
@@ -61,12 +62,21 @@ async function openDay(ctx: ToolContext, date: string): Promise<DayContext | str
 
 /** A block Claude may move or remove: placed by the person or the planner, not started, not finished. */
 function editableRefusal(slot: ScheduleSlot, day: DayContext): string | null {
-  if (isLockedSlot(slot) || slot.id.startsWith("routine-")) return `"${slot.title}" is part of the locked layer (a class, routine block or calendar event) and can't be moved or removed.`;
-  if (isFixedSlot(slot) || slot.id === "weekly-planning") return `"${slot.title}" is a fixed commitment and can't be moved or removed here.`;
-  if (slot.status !== "upcoming") return `"${slot.title}" is marked ${slot.status}; finished blocks are part of the day's record.`;
-  if (day.isClockDay && minutesFromTime(slot.startTime) <= day.minute) return `"${slot.title}" has already started; its coverage history depends on where it is. To do its work later use reschedule_block; to let it go use skip_block.`;
-  if (slotCoverageMinutes(slot, day.sessionsOnDate) > 0) return `"${slot.title}" already has focus time logged against it. To do the rest later use reschedule_block.`;
-  return null;
+  // The rule is shared with the app (`blockMoveRefusal`, lib/early-start.ts); the wording is Claude's.
+  switch (blockMoveRefusal(slot, day)) {
+    case "locked":
+      return `"${slot.title}" is part of the locked layer (a class, routine block or calendar event) and can't be moved or removed.`;
+    case "fixed":
+      return `"${slot.title}" is a fixed commitment and can't be moved or removed here.`;
+    case "finished":
+      return `"${slot.title}" is marked ${slot.status}; finished blocks are part of the day's record.`;
+    case "started":
+      return `"${slot.title}" has already started; its coverage history depends on where it is. To do its work later use reschedule_block; to let it go use skip_block.`;
+    case "worked":
+      return `"${slot.title}" already has focus time logged against it. To do the rest later use reschedule_block.`;
+    default:
+      return null;
+  }
 }
 
 /** A sitting outside the bounds could never close: the timer is clamped to the cap, and closing needs 60% coverage. */

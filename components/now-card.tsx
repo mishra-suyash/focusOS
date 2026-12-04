@@ -4,10 +4,12 @@ import { clsx } from "clsx";
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { EarlyStartChoices, earlyStartLead } from "@/components/early-start-prompt";
 import { useFocusSession } from "@/components/focus-session-provider";
 import { useReadingPicker } from "@/components/reading-picker";
 import { isActivePaper } from "@/lib/papers";
 import { useCurrentMinute } from "@/hooks/use-current-minute";
+import { useEarlyStart } from "@/hooks/use-early-start";
 import { clearDayOff, updateTask } from "@/lib/firestore";
 import { describeObjective, objectiveChipText, sittingStartArgs } from "@/lib/objectives";
 import { sittingRemainingMinutes, slotCoverageMinutes } from "@/lib/tracking";
@@ -65,6 +67,8 @@ export function NowCard({
   const { startReadingSlot } = useReadingPicker();
   const [showAll, setShowAll] = useState(false);
   const minute = useCurrentMinute();
+  // The next block can start now: in a gap, or once the block running now has been worked.
+  const earlyStart = useEarlyStart();
 
   // plan/15 §5.1 — a day marked off replaces the whole card, the same "an explicit decision wins
   // over whatever's still sitting on the schedule" precedent `pickNextAction`'s day-off branch
@@ -206,9 +210,26 @@ export function NowCard({
             </div>
           ) : null}
           <div className="mt-3">{primaryAction()}</div>
+          {earlyStart.offer?.current?.slot.id === active.id ? (
+            <div className="mt-3 rounded-md border border-ink-200 p-3 dark:border-ink-800">
+              <p className="mb-2 text-xs text-ink-600 dark:text-ink-300">
+                {REST_SLOT_TYPES.has(active.type) ? "Cut this short? " : "Finished early? "}
+                {earlyStartLead(earlyStart.offer)}
+              </p>
+              <EarlyStartChoices offer={earlyStart.offer} busy={earlyStart.busy} onStart={(variant) => void earlyStart.start(variant)} maxChunkMinutes={earlyStart.maxChunkMinutes} />
+            </div>
+          ) : null}
         </>
       ) : (
-        <p className="text-sm text-ink-500">No block is active right now.</p>
+        <>
+          <p className="text-sm text-ink-500">No block is active right now.</p>
+          {earlyStart.offer && !earlyStart.offer.current ? (
+            <div className="mt-3">
+              <p className="mb-2 text-xs text-ink-600 dark:text-ink-300">{earlyStartLead(earlyStart.offer)}</p>
+              <EarlyStartChoices offer={earlyStart.offer} busy={earlyStart.busy} onStart={(variant) => void earlyStart.start(variant)} maxChunkMinutes={earlyStart.maxChunkMinutes} />
+            </div>
+          ) : null}
+        </>
       )}
       <p className="mt-3 border-t border-ink-100 pt-2 text-sm text-ink-500 dark:border-ink-800">
         {next ? (

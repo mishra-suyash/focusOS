@@ -6,6 +6,7 @@ import { useFocusSession } from "@/components/focus-session-provider";
 import { useReadingPicker } from "@/components/reading-picker";
 import { useCourseCheckpoints } from "@/hooks/use-course-checkpoints";
 import { useDay } from "@/hooks/use-day";
+import { useEarlyStart } from "@/hooks/use-early-start";
 import { useFeatures } from "@/hooks/use-features";
 import { useLiveLoadIndex } from "@/hooks/use-live-load-index";
 import { useRevisionCounts } from "@/hooks/use-revision-counts";
@@ -15,7 +16,8 @@ import { plannableTasks } from "@/lib/courses";
 import { scheduleDayKey, sessionSlotDayKey, weekDates, weekStartKey } from "@/lib/dates";
 import { pickNextAction, type NextAction } from "@/lib/next-action";
 import { describeObjective, sittingStartArgs, type SittingStartArgs } from "@/lib/objectives";
-import { currentMinute, getActiveSlot, getNextSlot, REST_SLOT_TYPES, sortedSlots } from "@/lib/schedule";
+import { defaultVariant } from "@/lib/early-start";
+import { currentMinute, getActiveSlot, getNextSlot, minutesFromTime, REST_SLOT_TYPES, sortedSlots } from "@/lib/schedule";
 import { dayShapeWindows } from "@/lib/weekplan";
 import type { Course, DailySchedule, Goal, Paper, PomodoroSession, ScheduleSlot, Task } from "@/types";
 
@@ -60,6 +62,7 @@ export function useNextAction(todayKey: string): {
   const { allCheckpoints } = useCourseCheckpoints(courses);
   const { dueCount } = useRevisionCounts(todayKey);
   const loadIndex = useLiveLoadIndex(todayKey);
+  const earlyStart = useEarlyStart();
 
   const clockDay = scheduleDayKey();
   const { day: clockDayRecord } = useDay(clockDay);
@@ -92,6 +95,14 @@ export function useNextAction(todayKey: string): {
   const active = activeSlot && activeSlot.type !== "class" && !REST_SLOT_TYPES.has(activeSlot.type) ? { slot: activeSlot, startArgs: argsFor(activeSlot) } : null;
 
   function startSitting(slot: ScheduleSlot, startArgs: FocusStartArgs) {
+    // A block whose time hasn't come yet (Up next's "starts in 10 minutes") is moved to start now
+    // first, the same move the Now card and the early-finish prompt make, so the sitting isn't logged
+    // against a block the timeline still shows as upcoming. Extend when it fits the sitting cap.
+    const offer = earlyStart.offer;
+    if (minutesFromTime(slot.startTime) > currentMinute() && offer?.next.id === slot.id) {
+      void earlyStart.start(defaultVariant(offer));
+      return;
+    }
     if (slot.type === "reading") {
       void startReadingSlot(slot, { papers, sessions: todaysSessions, minutes: startArgs.minutes });
       return;
@@ -100,6 +111,13 @@ export function useNextAction(todayKey: string): {
   }
 
   const slot = action?.slot;
-  const startArgs = slot && slot.type !== "class" && !REST_SLOT_TYPES.has(slot.type) ? argsFor(slot) : null;
+  let startArgs = slot && slot.type !== "class" && !REST_SLOT_TYPES.has(slot.type) ? argsFor(slot) : null;
+  // An upcoming block starts by being moved to now (`startSitting` above), so its Start label names
+  // the length it will actually run, not the length it has before the move.
+  const early = earlyStart.offer;
+  if (startArgs && slot && early?.next.id === slot.id && minutesFromTime(slot.startTime) > minute) {
+    const shape = defaultVariant(early) === "extend" && early.extend ? early.extend : early.sameLength;
+    startArgs = { ...startArgs, minutes: shape.minutes };
+  }
   return { action, startArgs, active, startSitting };
 }

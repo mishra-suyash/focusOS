@@ -21,6 +21,7 @@ import {
   type QueryConstraint
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { applyEarlyStart, earlyStartOffer, type EarlyStartVariant } from "@/lib/early-start";
 import { expandDotPaths, fitPlannedMinutes, paperPatch, taskPatch, withoutUndefined } from "@/lib/patches";
 import { sortedSlots, templateBlocks, validateSlots } from "@/lib/schedule";
 import { trackRead, trackWrite } from "@/lib/usage";
@@ -425,6 +426,41 @@ export async function acceptBlockProposal(uid: string, proposal: BlockProposal, 
     return null;
   });
   return refusal;
+}
+
+/**
+ * Starts the next block now (`lib/early-start.ts`). The offer the person saw is worked out again
+ * inside the transaction from the schedule as it is now, so a Butler or Claude write, another tab, or
+ * the clock moving on since can't be overwritten: if the same move is no longer on offer, nothing is
+ * written and the reason comes back. `openDay` turns the saved slots into the day as the app opens it
+ * (classes, routine, commitments), which is what the move is checked against; only the saved doc is
+ * written. Returns the moved block, or why it couldn't be moved.
+ */
+export async function startBlockEarly(
+  uid: string,
+  dateKey: string,
+  want: { nextId: string; currentId?: string; variant: EarlyStartVariant },
+  live: { minute: number; sessionsOnDate: Pick<PomodoroSession, "slotId" | "mode" | "minutes">[]; bounds: { maxChunkMinutes: number }; openDay: (saved: ScheduleSlot[]) => ScheduleSlot[] }
+): Promise<{ slot: ScheduleSlot } | { refusal: string }> {
+  if (!db) return { refusal: "Not connected." };
+  const scheduleRef = doc(userCollection(uid, "dailySchedules"), dateKey);
+  const updatedAt = now();
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(scheduleRef);
+    trackRead(1);
+    const saved = snap.exists() ? ((snap.data().slots as ScheduleSlot[] | undefined) ?? []) : [];
+    const opened = live.openDay(saved);
+    const offer = earlyStartOffer(opened, live.minute, live.sessionsOnDate, live.bounds);
+    if (!offer || offer.next.id !== want.nextId || offer.current?.slot.id !== want.currentId) return { refusal: "The plan changed since, so nothing was moved." };
+    if (!saved.some((slot) => slot.id === offer.next.id)) return { refusal: "That block isn't on the saved plan." };
+    const clash = validateSlots(applyEarlyStart(opened, offer, want.variant));
+    if (clash.length > 0) return { refusal: clash.join(" ") };
+    const slots = fitPlannedMinutes(sortedSlots(applyEarlyStart(saved, offer, want.variant)));
+    ownScheduleStamps.set(dateKey, updatedAt);
+    tx.set(scheduleRef, withoutUndefined({ dateKey, slots, updatedAt }), { merge: true });
+    trackWrite();
+    return { slot: slots.find((slot) => slot.id === offer.next.id)! };
+  });
 }
 
 /** plan/21 F1 — Dismiss on a proposed block: kept as history, gone from the suggestions. */

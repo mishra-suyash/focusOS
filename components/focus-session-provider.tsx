@@ -224,6 +224,43 @@ function writePendingSurvey(survey: PendingSurvey | null) {
 }
 
 /**
+ * A sitting tied to a block just ended, so the next block might start early (`lib/early-start.ts`).
+ * Shared by every tab the same way the survey is, and shown after it: the early-start prompt
+ * (components/early-start-prompt.tsx) decides whether there is anything to offer. Raised only once
+ * the session's writes have finished, so the block auto-close (`syncSlotAutoStatus`, which saves the
+ * whole day) can't land after the move and put the blocks back.
+ */
+export interface EarlyFinish {
+  slotId: string;
+  /** The block's date (`sessionSlotDayKey`): slot ids recur across dates. */
+  dateKey: string;
+  /** Epoch ms it was raised. */
+  at: number;
+}
+const EARLY_FINISH_STORAGE_KEY = "focusos-early-finish";
+/** An offer to start the next block "now" is stale long before a survey is. */
+const EARLY_FINISH_MAX_AGE_MS = 30 * 60 * 1000;
+
+function parseEarlyFinish(raw: string | null): EarlyFinish | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as EarlyFinish;
+    return Date.now() - parsed.at < EARLY_FINISH_MAX_AGE_MS ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeEarlyFinish(next: EarlyFinish | null) {
+  try {
+    if (next) window.localStorage.setItem(EARLY_FINISH_STORAGE_KEY, JSON.stringify(next));
+    else window.localStorage.removeItem(EARLY_FINISH_STORAGE_KEY);
+  } catch {
+    // This tab still shows it; other tabs just won't.
+  }
+}
+
+/**
  * True for exactly one tab per `runId`. Two open tabs adopt each other's countdown (the `storage`
  * sync below), so both reach zero together — a plain localStorage check-then-set is not atomic across
  * tab processes and let both log it. The Web Lock serializes the check; the session doc is also keyed
@@ -351,6 +388,11 @@ interface FocusSessionContextValue {
   paperId?: string;
   passNo?: 1 | 2 | 3;
   findPaper?: boolean;
+  /** The end-of-session survey (or reading check-in) is up. Anything else that pops up waits for it. */
+  surveyPending: boolean;
+  /** A sitting tied to a block just ended by Finish or by running out; see `EarlyFinish`. */
+  earlyFinish: EarlyFinish | null;
+  clearEarlyFinish: () => void;
 }
 
 const FocusSessionContext = createContext<FocusSessionContextValue | null>(null);
@@ -397,6 +439,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
   // Ticks only while running; every displayed number derives from `targetEndTime` against it.
   const [now, setNow] = useState(() => Date.now());
   const [pendingSurvey, setPendingSurvey] = useState<PendingSurvey | null>(null);
+  const [earlyFinish, setEarlyFinish] = useState<EarlyFinish | null>(null);
   // L3 — flips true once the storage restore has run, so the persistence write never fires on the
   // pre-restore render and stomps a saved session with the provider's defaults.
   const [hydrated, setHydrated] = useState(false);
@@ -449,6 +492,11 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     writePendingSurvey(next);
   }
 
+  function raiseEarlyFinish(next: EarlyFinish | null) {
+    setEarlyFinish(next);
+    writeEarlyFinish(next);
+  }
+
   // L3 — restore a running/paused session (and an unanswered survey) across a hard reload, once.
   useEffect(() => {
     const stored = parseStoredSession(readStorage(SESSION_STORAGE_KEY));
@@ -457,6 +505,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
       setCtx(stored.ctx);
     }
     setPendingSurvey(parsePendingSurvey(readStorage(PENDING_SURVEY_STORAGE_KEY)));
+    setEarlyFinish(parseEarlyFinish(readStorage(EARLY_FINISH_STORAGE_KEY)));
     setHydrated(true);
   }, []);
 
@@ -477,6 +526,10 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     function onStorage(event: StorageEvent) {
       if (event.key === PENDING_SURVEY_STORAGE_KEY) {
         setPendingSurvey(parsePendingSurvey(event.newValue));
+        return;
+      }
+      if (event.key === EARLY_FINISH_STORAGE_KEY) {
+        setEarlyFinish(parseEarlyFinish(event.newValue));
         return;
       }
       if (event.key !== SESSION_STORAGE_KEY) return;
@@ -624,6 +677,8 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
       setNow(at);
       return;
     }
+    // A new countdown is the answer to "start the next block early?": the offer is moot.
+    if (earlyFinish) raiseEarlyFinish(null);
     setCore(armedCore(core, mode, idleMinutes * 60));
     setNow(at);
   }
@@ -732,7 +787,9 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     if (!user) return;
     if (!(await claimRun(runId))) return;
     if (survey) showSurvey({ docId: runId, at: Date.now(), label: record.label, paperId: record.paperId, passNo: record.passNo });
-    await persistSteps(user.uid, record, runId, 0);
+    const saved = await persistSteps(user.uid, record, runId, 0);
+    // Not for a session logged because another was started (`survey: false`): that person has moved on.
+    if (saved && survey && record.slotId) raiseEarlyFinish({ slotId: record.slotId, dateKey: sessionSlotDayKey(record), at: Date.now() });
   }
 
   /**
@@ -741,7 +798,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
    * save is idempotent (its doc id is the run id); re-running the increment would credit the task
    * twice. Broadcast, because the tab that logs is often a background one (`claimRun`).
    */
-  async function persistSteps(uid: string, record: Omit<PomodoroSession, "id">, runId: string, from: number) {
+  async function persistSteps(uid: string, record: Omit<PomodoroSession, "id">, runId: string, from: number): Promise<boolean> {
     const steps: (() => Promise<unknown>)[] = [
       () => savePomodoro(uid, record, runId),
       async () => {
@@ -766,9 +823,10 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
           action: { label: "Retry", onClick: () => void persistSteps(uid, record, runId, step) },
           broadcast: true
         });
-        return;
+        return false;
       }
     }
+    return true;
   }
 
   /** plan/18 I3/S5 — a block just crossed the 60% rule (`slotAutoStatus`) and closed. */
@@ -806,6 +864,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     // plan/16 §5.5 — arm the sitting's own length when the caller knows it, clamped: below 5 minutes
     // a sitting isn't worth a timer, and above the sitting cap a stale block could arm hours.
     const armed = opts.minutes != null ? clampSitting(opts.minutes) : undefined;
+    if (earlyFinish) raiseEarlyFinish(null);
     setCtx({
       label: opts.label,
       category: opts.category,
@@ -867,7 +926,10 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     finishNow,
     skipBreak,
     syncClock,
-    startFocus
+    startFocus,
+    surveyPending: Boolean(pendingSurvey),
+    earlyFinish,
+    clearEarlyFinish: () => raiseEarlyFinish(null)
   };
 
   async function rate(survey: PendingSurvey, rating?: { productivityRating: number; comment: string }) {

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AuthProvider } from "@/components/auth-provider";
+import { EarlyStartPromptGate } from "@/components/early-start-prompt";
 import { FocusSessionProvider } from "@/components/focus-session-provider";
 import { ReadingPickerProvider } from "@/components/reading-picker";
 import { SoundscapeProvider } from "@/components/soundscape-provider";
@@ -31,7 +32,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <WorkdaySessionProvider>
                   {/* The background-sound mixer — reads the focus timer, so it sits inside it. */}
                   <SoundscapeProvider>
-                    <ReadingPickerProvider>{children}</ReadingPickerProvider>
+                    <ReadingPickerProvider>
+                      {children}
+                      {/* Start the next block early, after a sitting ends early (lib/early-start.ts). */}
+                      <EarlyStartPromptGate />
+                    </ReadingPickerProvider>
                   </SoundscapeProvider>
                 </WorkdaySessionProvider>
               </FocusSessionProvider>
