@@ -86,7 +86,7 @@ export function LoadIndexWidget({
         </>
       )}
       {debtHours !== undefined || streak !== undefined ? (
-        <div className="mt-3 flex gap-4 border-t border-ink-100 pt-2 text-xs text-ink-500 dark:border-ink-800">
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-ink-100 pt-2 text-xs text-ink-500 dark:border-ink-800">
           {streak !== undefined ? (
             <span className="inline-flex items-center gap-1">
               {streak}-day on-track streak

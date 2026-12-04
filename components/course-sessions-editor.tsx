@@ -33,9 +33,9 @@ export function CourseSessionsEditor({
   return (
     <div className="mt-3 space-y-2 rounded-md border border-dashed border-ink-300 p-3 dark:border-ink-700">
       {sessions.map((session, index) => (
-        <div key={session.id} className="grid grid-cols-[1fr_100px_100px_auto] items-center gap-2">
+        <div key={session.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2 sm:grid-cols-[1fr_100px_100px_auto]">
           <select
-            className="input"
+            className="input col-span-3 sm:col-span-1"
             value={session.dayOfWeek}
             onChange={(e) => setSessions((items) => items.map((item, i) => (i === index ? { ...item, dayOfWeek: Number(e.target.value) } : item)))}
           >

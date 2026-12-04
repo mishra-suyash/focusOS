@@ -23,7 +23,7 @@ import { callAiTask } from "@/lib/ai/client";
 import type { ReadingPlanOutput } from "@/lib/ai/schemas";
 import { subscribeDoc, updatePaper } from "@/lib/firestore";
 import { dateKeyOfIso } from "@/lib/dates";
-import { derivePaperStatus, nextReadingPass, PASS_LABELS, paperStatusLabels, runningPass, totalReadingMinutes } from "@/lib/papers";
+import { derivePaperStatus, nextReadingPass, PASS_LABELS, paperDisplayTitle, paperStatusLabels, runningPass, totalReadingMinutes } from "@/lib/papers";
 import type { FileRef, Goal, GoalKind, Pass1Output, Pass2Output, Paper, PomodoroSession } from "@/types";
 
 export default function PaperDetailPage() {
@@ -89,7 +89,7 @@ export default function PaperDetailPage() {
           <ArrowLeft className="h-3.5 w-3.5" />
           Papers
         </Link>
-        <h1 className="break-words text-xl font-semibold tracking-tight text-ink-950 sm:text-2xl dark:text-ink-50">{paper.title}</h1>
+        <h1 className="break-words text-xl font-semibold tracking-tight text-ink-950 sm:text-2xl dark:text-ink-50" title={paper.title}>{paperDisplayTitle(paper.title)}</h1>
         {byline ? <p className="mt-1 text-sm text-ink-500">{byline}</p> : null}
       </div>
 

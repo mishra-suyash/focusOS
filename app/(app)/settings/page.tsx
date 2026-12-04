@@ -75,7 +75,9 @@ export default function SettingsPage() {
   return (
     <>
       <SectionHeader title="Settings" eyebrow="Workspace" />
-      <div className="grid gap-6 lg:grid-cols-2">
+      {/* plan/22 S1 — minmax(0,1fr), not the implicit auto column: one unbreakable child set the
+          whole column to 393px on a 375px phone and the page scrolled sideways. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
         <section className="card p-5">
           <h2 className="mb-4 text-lg font-semibold">Profile</h2>
           <dl className="space-y-3 text-sm">

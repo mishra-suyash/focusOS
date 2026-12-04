@@ -50,6 +50,9 @@ function primePipDocument(target: Document) {
     target.head.append(node.cloneNode(true));
   });
   target.documentElement.classList.toggle("dark", document.documentElement.classList.contains("dark"));
+  // plan/22 X2 — the app's phone-size tap targets key off the window width, and this window is
+  // ~300px wide; the marker keeps the compact widget out of that rule (globals.css).
+  target.documentElement.classList.add("pip-window");
   target.documentElement.style.height = "100%";
   target.body.style.height = "100%";
   target.body.style.margin = "0";

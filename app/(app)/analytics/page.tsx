@@ -35,7 +35,8 @@ function AnalyticsPageContent() {
   return (
     <>
       <SectionHeader title="Analytics" eyebrow="Last 7 days" />
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+      {/* plan/22 AN1 — three across at every width; stacked full-width they filled the first phone screen. */}
+      <div className="mb-6 grid grid-cols-3 gap-2 sm:gap-3">
         <Metric label="Completion rate" value={`${rate}%`} />
         <Metric label="Total focus minutes" value={minutes.reduce((sum, item) => sum + item.minutes, 0)} />
         <Metric label="Focus sessions" value={pomodoros.reduce((sum, item) => sum + item.pomodoros, 0)} />
@@ -76,7 +77,12 @@ function AnalyticsPageContent() {
 }
 
 function Metric({ label, value }: { label: string; value: string | number }) {
-  return <div className="card p-4"><p className="label">{label}</p><p className="mt-2 text-3xl font-semibold">{value}</p></div>;
+  return (
+    <div className="card p-3 sm:p-4">
+      <p className="label text-[10px] sm:text-xs">{label}</p>
+      <p className="mt-1 text-xl font-semibold sm:mt-2 sm:text-3xl">{value}</p>
+    </div>
+  );
 }
 
 function ChartCard({ title, children }: { title: string; children: React.ReactElement }) {

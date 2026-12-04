@@ -448,6 +448,15 @@ export function cleanPaperTitle(paper: Pick<Paper, "title">): string {
   return splitCitation(paper.title).title;
 }
 
+/**
+ * plan/22 X5 — a paper saved from a link has the URL as its title until it's edited. Shown without
+ * "https://" and "www.", which on a phone was the difference between one line and a number broken
+ * across two. Display only: the stored title, search and export keep the full URL.
+ */
+export function paperDisplayTitle(title: string): string {
+  return /^https?:\/\//i.test(title) ? title.replace(/^https?:\/\/(www\.)?/i, "") : title;
+}
+
 /** Plan §5 vocabulary — Pass 1 / Pass 2 / Pass 3 are Skim / Read / Deep dive everywhere a person reads them. */
 export const PASS_LABELS: Record<1 | 2 | 3, string> = { 1: "Skim", 2: "Read", 3: "Deep dive" };
 

@@ -1,8 +1,8 @@
 "use client";
 
 import { orderBy } from "firebase/firestore";
-import { Plus, Trash2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Plus, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { EmptyState, focusSection } from "@/components/empty-state";
 import { ModuleGate } from "@/components/module-gate";
 import { MoreOptions } from "@/components/more-options";
@@ -23,7 +23,18 @@ function GoalsPageContent() {
   const { user } = useAuth();
   const today = todayKey();
   const releaseSittings = useReleaseSittings();
-  const { items: goals } = useUserCollection<Goal>("goals", useMemo(() => [orderBy("createdAt", "desc")], []));
+  const { items: goals, loading: goalsLoading } = useUserCollection<Goal>("goals", useMemo(() => [orderBy("createdAt", "desc")], []));
+  // plan/22 X4 — the new-goal form sits behind "New goal" once there are goals (as on Papers and
+  // Courses); open when there are none yet, and when a link lands on #goal-new / #goal-form.
+  const [addOpen, setAddOpen] = useState(false);
+  useEffect(() => {
+    if (["#goal-new", "#goal-form", "#goal-template-picker"].includes(window.location.hash)) setAddOpen(true);
+  }, []);
+  const showAdd = addOpen || (!goalsLoading && goals.length === 0);
+  async function addGoal(goal: NewGoal) {
+    await createGoal(user!.uid, goal);
+    setAddOpen(false);
+  }
   const { items: terms } = useUserCollection<Term>("terms", useMemo(() => [orderBy("startDate", "desc")], []));
   const { items: courses } = useUserCollection<Course>("courses", useMemo(() => [orderBy("createdAt", "desc")], []));
 
@@ -31,17 +42,26 @@ function GoalsPageContent() {
 
   return (
     <>
-      <SectionHeader title="Goals" eyebrow="The long-horizon layer that survives term boundaries" />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[380px_1fr]">
-        <section id="goal-new" className="card p-5">
-          <h2 className="mb-4 text-lg font-semibold">New goal</h2>
-          <div id="goal-template-picker">
-            <GoalTemplatePicker onCreate={(goal) => createGoal(user.uid, goal)} />
-          </div>
-          <div id="goal-form">
-            <GoalForm terms={terms} onCreate={(goal) => createGoal(user.uid, goal)} />
-          </div>
-        </section>
+      <SectionHeader title="Goals" eyebrow="The long-horizon layer that survives term boundaries">
+        {goals.length > 0 ? (
+          <button className="btn-secondary py-1.5 text-xs" onClick={() => setAddOpen((open) => !open)} aria-expanded={showAdd}>
+            {addOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {addOpen ? "Close" : "New goal"}
+          </button>
+        ) : null}
+      </SectionHeader>
+      <div className={`grid grid-cols-[minmax(0,1fr)] gap-6 ${showAdd ? "xl:grid-cols-[380px_1fr]" : ""}`}>
+        {showAdd ? (
+          <section id="goal-new" className="card p-5">
+            <h2 className="mb-4 text-lg font-semibold">New goal</h2>
+            <div id="goal-template-picker">
+              <GoalTemplatePicker onCreate={addGoal} />
+            </div>
+            <div id="goal-form">
+              <GoalForm terms={terms} onCreate={addGoal} />
+            </div>
+          </section>
+        ) : null}
         <section className="space-y-4">
           {goals.length === 0 ? (
             <EmptyState
@@ -287,7 +307,7 @@ function GoalCard({
             <option value="achieved">achieved</option>
             <option value="dropped">dropped</option>
           </select>
-          <button className="text-red-600 hover:underline dark:text-red-400" onClick={onDelete} aria-label="Delete goal">
+          <button className="tap-area text-red-600 hover:underline dark:text-red-400" onClick={onDelete} aria-label="Delete goal">
             <Trash2 className="h-4 w-4" />
           </button>
         </div>
@@ -305,7 +325,7 @@ function GoalCard({
               <input type="checkbox" checked={m.done} onChange={() => toggleMilestone(m)} />
               <span className={m.done ? "flex-1 text-ink-400 line-through" : "flex-1"}>{m.title}</span>
               {m.dueAt ? <span className="text-xs text-ink-500">{m.dueAt}</span> : null}
-              <button className="text-red-600 hover:underline dark:text-red-400" onClick={() => deleteMilestone(m.id)} aria-label="Remove milestone">
+              <button className="tap-area text-red-600 hover:underline dark:text-red-400" onClick={() => deleteMilestone(m.id)} aria-label="Remove milestone">
                 <Trash2 className="h-3 w-3" />
               </button>
             </li>

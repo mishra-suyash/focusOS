@@ -73,7 +73,7 @@ export function ReadingHabitSettings() {
                 <a href={source.url} target="_blank" rel="noreferrer" className="flex-1 truncate underline">
                   {source.label}
                 </a>
-                <button className="text-ink-400 hover:text-red-600" aria-label={`Remove ${source.label}`} onClick={() => save({ sources: sources.filter((_, i) => i !== index) })}>
+                <button className="tap-area text-ink-400 hover:text-red-600" aria-label={`Remove ${source.label}`} onClick={() => save({ sources: sources.filter((_, i) => i !== index) })}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
               </div>

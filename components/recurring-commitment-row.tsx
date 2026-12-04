@@ -78,7 +78,7 @@ export function RecurringCommitmentRow({ uid, template, courseName }: { uid: str
               Clear hours to stop
             </Link>
           ) : (
-            <button className="text-ink-400 hover:text-red-600 disabled:opacity-50" onClick={remove} disabled={busy} aria-label="Delete recurring commitment">
+            <button className="tap-area text-ink-400 hover:text-red-600 disabled:opacity-50" onClick={remove} disabled={busy} aria-label="Delete recurring commitment">
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}

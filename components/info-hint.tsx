@@ -20,6 +20,11 @@ type HintedCopyKey = { [K in CopyKey]: (typeof copy)[K] extends { hint: string }
  * (e.g. the header's right-aligned toolbar), the default would push a fixed-width popover off
  * screen. `max-w-[calc(100vw-2rem)]` on top of that is a blanket backstop so no placement can
  * force the page itself to scroll horizontally, even one this prop doesn't cover.
+ *
+ * plan/22 X2 — the icon is 14px; on a phone or touch screen `.tap-area.tap-area-tight` (globals.css)
+ * adds an invisible box 4px past each edge (a ~22px tap area) without moving the layout. Only 4px:
+ * these sit a few px from the control they explain (the header's Start day, a slider), and an 8px
+ * box took that control's taps. A mouse keeps the exact icon-sized hit area.
  */
 export function InfoHint({ term, className, align = "left" }: { term: HintedCopyKey; className?: string; align?: "left" | "right" }) {
   const [open, setOpen] = useState(false);
@@ -30,7 +35,7 @@ export function InfoHint({ term, className, align = "left" }: { term: HintedCopy
     <span className={`relative inline-flex${className ? ` ${className}` : ""}`}>
       <button
         type="button"
-        className="inline-flex text-ink-400 hover:text-ink-600 dark:text-ink-500 dark:hover:text-ink-300"
+        className="tap-area tap-area-tight relative inline-flex text-ink-400 hover:text-ink-600 dark:text-ink-400 dark:hover:text-ink-300"
         aria-label={`More about ${entry.label}`}
         aria-expanded={open}
         aria-describedby={open ? tooltipId : undefined}

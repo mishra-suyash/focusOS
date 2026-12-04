@@ -16,6 +16,7 @@ import {
   canDeepDive,
   canStartReading,
   cleanPaperTitle,
+  paperDisplayTitle,
   DEFAULT_SHELF_DAYS,
   derivePaperStatus,
   dropPatch,
@@ -230,14 +231,14 @@ function ReadingPickerDialog({ options, onClose }: { options: PickerOptions; onC
                   return (
                     <div key={`s:${suggestion.ref}`}>
                       {header}
-                      <div className="flex items-center gap-2 rounded-md bg-ink-50 px-3 py-2 text-sm dark:bg-ink-800">
-                        <span className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md bg-ink-50 px-3 py-2 text-sm dark:bg-ink-800">
+                        <span className="min-w-[10rem] flex-1">
                           <span className="block truncate font-medium">{suggestion.ref}</span>
                           <span className="block truncate text-xs text-ink-500">
                             {suggestion.citedByPaperIds.length > 1 ? `Cited by ${suggestion.citedByPaperIds.length} of your papers` : `From ${citedBy?.title ?? "your reading"}`}
                           </span>
                         </span>
-                        <button className="btn-secondary px-2 py-1 text-xs" onClick={() => startSuggestion(suggestion)} title="Adds it to your papers and starts a sitting to find and skim it">
+                        <button className="btn-secondary ml-auto px-2 py-1 text-xs" onClick={() => startSuggestion(suggestion)} title="Adds it to your papers and starts a sitting to find and skim it">
                           Find &amp; skim
                         </button>
                       </div>
@@ -332,29 +333,35 @@ function PaperRow({
   const needsGoal = passNo === 1 && !canStartReading(paper);
   return (
     <div className="rounded-md bg-ink-50 px-3 py-2 text-sm dark:bg-ink-800">
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-medium">{paper.title}</span>
+      {/* plan/22 P1 — the title keeps at least 10rem; when the actions don't fit beside it on a phone
+          they wrap under it as one group, instead of squeezing the title to "https://…". */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <span className="min-w-[10rem] flex-1">
+          <span className="block truncate font-medium" title={paper.title}>
+            {paperDisplayTitle(paper.title)}
+          </span>
           <span className="block truncate text-xs text-ink-500">{detail}</span>
         </span>
+        <span className="ml-auto flex shrink-0 items-center gap-2">
         {section === "Back from the shelf" ? (
           <>
-            <button className="px-1 text-xs text-ink-500 underline" onClick={onShelveAgain}>
+            <button className="px-1 py-2 text-xs text-ink-500 underline" onClick={onShelveAgain}>
               Shelve again
             </button>
-            <button className="px-1 text-xs text-ink-500 underline" onClick={onDrop}>
+            <button className="px-1 py-2 text-xs text-ink-500 underline" onClick={onDrop}>
               Drop
             </button>
           </>
         ) : null}
         {derivePaperStatus(paper) === "read" && canDeepDive(paper) ? (
-          <button className="px-1 text-xs text-ink-500 underline" onClick={onDeepDive} title="Start a Deep dive (pass 3) on this paper">
+          <button className="px-1 py-2 text-xs text-ink-500 underline" onClick={onDeepDive} title="Start a Deep dive (pass 3) on this paper">
             Deep dive
           </button>
         ) : null}
         <button className="btn-primary px-2 py-1 text-xs" onClick={onStart}>
           {section === "Back from the shelf" ? "Read now" : section === "Inbox" ? "Queue & start" : derivePaperStatus(paper) === "read" ? "Revisit" : "Start"}
         </button>
+        </span>
       </div>
       {askGoal || (needsGoal && section === "This sitting") ? (
         <div className="mt-2 space-y-1">
@@ -484,12 +491,12 @@ function OtherReadingPanel({
           const detail =
             status === "read" ? finishedPaperLabel(paper) : status === "shelved" ? `Shelved until ${paperShelfDate(paper)}` : pass ? `${STATUS_WORDS[status]} · ${PASS_LABELS[pass]} next` : STATUS_WORDS[status];
           return (
-            <div key={paper.id} className="flex items-center gap-2 rounded-md bg-ink-50 px-3 py-2 dark:bg-ink-800">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{cleanPaperTitle(paper)}</span>
+            <div key={paper.id} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md bg-ink-50 px-3 py-2 dark:bg-ink-800">
+              <span className="min-w-[10rem] flex-1">
+                <span className="block truncate font-medium">{paperDisplayTitle(cleanPaperTitle(paper))}</span>
                 <span className="block truncate text-xs text-ink-500">{detail}</span>
               </span>
-              <button className="btn-primary shrink-0 px-2 py-1 text-xs" onClick={() => onPick(paper)}>
+              <button className="btn-primary ml-auto shrink-0 px-2 py-1 text-xs" onClick={() => onPick(paper)}>
                 {status === "shelved" ? "Read now" : status === "inbox" ? "Queue & start" : status === "read" ? "Revisit" : "Start"}
               </button>
             </div>

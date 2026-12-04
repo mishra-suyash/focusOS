@@ -443,6 +443,8 @@ function DayPlannerContent() {
           ) : null}
         </section>
       </div>
+      {/* plan/22 D1 — room to scroll the last control clear of the timeline's floating "+" button (below lg). */}
+      <div className="h-20 lg:hidden" aria-hidden="true" />
       {galleryOpen ? (
         <TemplateGalleryDialog
           uid={user!.uid}

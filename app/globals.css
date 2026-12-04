@@ -50,6 +50,61 @@ body {
   .label {
     @apply text-xs font-semibold uppercase tracking-wide text-ink-500 dark:text-ink-400;
   }
+
+  /* plan/22 X1 — secondary text (#6f8377) on a dark card (#1c2621) is 3.8:1, under the 4.5:1 small
+     text needs; ink-400 is 6.0:1. In the components layer, so an explicit dark:text-* or hover
+     utility on the same element (utilities come later, same specificity) still wins. */
+  .dark .text-ink-500 {
+    color: #94a69b;
+  }
+}
+
+/* plan/22 X2 — on a phone or any touch screen, buttons and form fields are at least 40px tall, so
+   the compact `py-1 text-xs` controls used across the app are still easy to hit. Mouse-driven
+   desktop keeps the dense sizes. The PiP widget's window is ~300px wide but is a compact panel
+   driven by mouse, so it's excluded (floating-widget-button.tsx marks it). Listed explicitly
+   rather than on .btn alone: .btn-primary/.btn-secondary get .btn's declarations through @apply,
+   which doesn't carry a media-query rule written separately. */
+@media (pointer: coarse), (max-width: 639px) {
+  html:not(.pip-window) :is(.btn, .btn-primary, .btn-secondary) {
+    min-height: 2.5rem;
+  }
+
+  html:not(.pip-window) .input:not(textarea) {
+    min-height: 2.5rem;
+  }
+
+  /* A small icon-only button (a 14px trash can, an ⓘ) gets an invisible hit box 8px past each edge:
+     a ~30px target without moving anything. Touch only — a mouse keeps the exact old hit area, so a
+     neighbour within 8px never loses a click on desktop. Not for buttons positioned absolute/fixed
+     (this sets position: relative). */
+  html:not(.pip-window) .tap-area {
+    position: relative;
+  }
+  html:not(.pip-window) .tap-area::before {
+    content: "";
+    position: absolute;
+    inset: -0.5rem;
+  }
+
+  /* ⓘ hints sit 4–8px from the control they explain (the header's Start day, a slider, a select), so
+     theirs reaches 4px: an 8px box took taps from those neighbours (checked with elementFromPoint). */
+  html:not(.pip-window) .tap-area.tap-area-tight::before {
+    inset: -0.25rem;
+  }
+}
+
+/* plan/22 AN2 — Recharts draws its grid and axes in #ccc / #666, which reads as bright dashes on a
+   dark card. Ink tones instead; light mode keeps Recharts' defaults. */
+.dark .recharts-cartesian-grid line {
+  stroke: #2c3731;
+}
+.dark .recharts-cartesian-axis-line,
+.dark .recharts-cartesian-axis-tick-line {
+  stroke: #3f4e45;
+}
+.dark .recharts-cartesian-axis-tick-value {
+  fill: #94a69b;
 }
 
 /* The reader's invisible text layer: a selection shows as a tint over the rendered page, not as a second copy of the text. */

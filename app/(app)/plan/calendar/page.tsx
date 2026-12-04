@@ -8,6 +8,7 @@ import {
   format,
   isSameMonth,
   isToday,
+  parseISO,
   startOfMonth,
   startOfWeek,
   subMonths
@@ -43,17 +44,39 @@ export default function CalendarPage() {
   });
 
   const today = scheduleDayKey();
+  // plan/22 C1 — on a phone a month cell is ~48px wide, so its chips truncated to "R…"/"C…". There a
+  // cell shows coloured dots and a tap picks the day; its full list shows under the grid. From sm up
+  // a cell keeps its chips and still opens the day plan.
+  const [picked, setPicked] = useState(today);
+  /** A new month picks today if it's in that month, otherwise the 1st, so the list under the grid
+   *  never describes a day from a month you've moved away from. */
+  function changeMonth(next: Date) {
+    setMonth(next);
+    setPicked(today.startsWith(format(next, "yyyy-MM")) ? today : format(next, "yyyy-MM-dd"));
+  }
+  function dayContents(dateKey: string) {
+    return {
+      classes: isBreakMode(terms, dateKey) || !coursesOn ? [] : courseSlotsForDate(courses, dateKey),
+      dueTasks: tasks.filter((task) => task.dueDate === dateKey),
+      dueCheckpoints: coursesOn ? allCheckpoints.filter((checkpoint) => checkpoint.dueAt === dateKey) : [],
+      hasSchedule: schedules.some((schedule) => schedule.dateKey === dateKey && schedule.slots.length > 0),
+      weeklyPlanningSlot: weeklyPlanningSlotForDate(settings.weeklyPlanning, dateKey)
+    };
+  }
+  const pickedContents = dayContents(picked);
+  const pickedEmpty =
+    !pickedContents.weeklyPlanningSlot && pickedContents.classes.length + pickedContents.dueCheckpoints.length + pickedContents.dueTasks.length === 0;
   const needsTerm = coursesOn && courses.length > 0 && !getActiveTerm(terms, today);
 
   return (
     <>
       <SectionHeader title="Calendar" eyebrow="Classes, assessments, and schedule status">
         <div className="flex items-center gap-2">
-          <button className="btn-secondary px-2" onClick={() => setMonth((current) => subMonths(current, 1))} aria-label="Previous month">
+          <button className="btn-secondary px-2" onClick={() => changeMonth(subMonths(month, 1))} aria-label="Previous month">
             <ChevronLeft className="h-4 w-4" />
           </button>
           <span className="text-sm font-medium">{format(month, "MMMM yyyy")}</span>
-          <button className="btn-secondary px-2" onClick={() => setMonth((current) => addMonths(current, 1))} aria-label="Next month">
+          <button className="btn-secondary px-2" onClick={() => changeMonth(addMonths(month, 1))} aria-label="Next month">
             <ChevronRight className="h-4 w-4" />
           </button>
         </div>
@@ -97,18 +120,27 @@ export default function CalendarPage() {
         <div className="grid grid-cols-7">
           {days.map((day) => {
             const dateKey = format(day, "yyyy-MM-dd");
-            const classes = isBreakMode(terms, dateKey) || !coursesOn ? [] : courseSlotsForDate(courses, dateKey);
-            const dueTasks = tasks.filter((task) => task.dueDate === dateKey);
-            const dueCheckpoints = coursesOn ? allCheckpoints.filter((checkpoint) => checkpoint.dueAt === dateKey) : [];
-            const hasSchedule = schedules.some((schedule) => schedule.dateKey === dateKey && schedule.slots.length > 0);
-            const weeklyPlanningSlot = weeklyPlanningSlotForDate(settings.weeklyPlanning, dateKey);
+            const { classes, dueTasks, dueCheckpoints, hasSchedule, weeklyPlanningSlot } = dayContents(dateKey);
+            const dots = [
+              ...(weeklyPlanningSlot ? ["bg-moss-500"] : []),
+              ...classes.map(() => "bg-fuchsia-500"),
+              ...dueCheckpoints.map(() => "bg-sky-500"),
+              ...dueTasks.map(() => "bg-amberline")
+            ];
             return (
               <Link
                 key={dateKey}
                 href={`/plan/day?date=${dateKey}`}
-                className={`min-h-28 border-b border-r border-ink-200 p-2 text-left text-xs transition hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800 ${
+                onClick={(event) => {
+                  if (window.matchMedia("(max-width: 639px)").matches) {
+                    event.preventDefault();
+                    setPicked(dateKey);
+                  }
+                }}
+                aria-current={picked === dateKey ? "date" : undefined}
+                className={`min-h-16 border-b border-r border-ink-200 p-1.5 text-left text-xs transition hover:bg-ink-50 dark:border-ink-800 dark:hover:bg-ink-800 sm:min-h-28 sm:p-2 ${
                   isSameMonth(day, month) ? "" : "opacity-40"
-                }`}
+                } ${picked === dateKey ? "bg-moss-500/10 sm:bg-transparent" : ""}`}
               >
                 <div className="flex items-center justify-between">
                   <span
@@ -118,7 +150,15 @@ export default function CalendarPage() {
                   </span>
                   {hasSchedule ? <span className="h-1.5 w-1.5 rounded-full bg-moss-500" title="Schedule planned" aria-label="Schedule planned" /> : null}
                 </div>
-                <div className="mt-1 space-y-0.5">
+                {dots.length > 0 ? (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1 sm:hidden" aria-label={`${dots.length} item${dots.length === 1 ? "" : "s"}`}>
+                    {dots.slice(0, 4).map((color, index) => (
+                      <span key={index} className={`h-1.5 w-1.5 rounded-full ${color}`} />
+                    ))}
+                    {dots.length > 4 ? <span className="text-[10px] leading-none text-ink-500">+{dots.length - 4}</span> : null}
+                  </div>
+                ) : null}
+                <div className="mt-1 hidden space-y-0.5 sm:block">
                   {weeklyPlanningSlot ? (
                     <p className="truncate rounded bg-moss-500/10 px-1 py-0.5 text-moss-700 dark:text-moss-300">Weekly planning</p>
                   ) : null}
@@ -148,6 +188,41 @@ export default function CalendarPage() {
           })}
         </div>
       </div>
+      <section className="card mt-4 p-4 sm:hidden" aria-live="polite">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">{format(parseISO(picked), "EEEE, d MMMM")}</h2>
+          <Link href={`/plan/day?date=${picked}`} className="text-xs font-medium text-moss-700 hover:underline dark:text-moss-400">
+            Open day plan →
+          </Link>
+        </div>
+        {pickedEmpty ? (
+          <p className="text-xs text-ink-500">Nothing on this day.{pickedContents.hasSchedule ? " It has a day plan." : ""}</p>
+        ) : (
+          <ul className="space-y-1 text-xs">
+            {pickedContents.weeklyPlanningSlot ? (
+              <li className="rounded bg-moss-500/10 px-2 py-1.5 text-moss-700 dark:text-moss-300">Weekly planning</li>
+            ) : null}
+            {pickedContents.classes.map((slot) => (
+              <li key={slot.id} className="rounded bg-fuchsia-500/10 px-2 py-1.5 text-fuchsia-700 dark:text-fuchsia-300">
+                {slot.startTime}–{slot.endTime} · {slot.title}
+              </li>
+            ))}
+            {pickedContents.dueCheckpoints.map((checkpoint) => (
+              <li key={checkpoint.id} className="rounded bg-sky-500/10 px-2 py-1.5 text-sky-700 dark:text-sky-300">
+                Due: {checkpoint.title}
+              </li>
+            ))}
+            {pickedContents.dueTasks.map((task) => (
+              <li
+                key={task.id}
+                className={`rounded bg-amberline/10 px-2 py-1.5 text-amber-700 dark:text-amber-300 ${task.status === "done" ? "line-through opacity-60" : ""}`}
+              >
+                {task.title}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </>
   );
 }

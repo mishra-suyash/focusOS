@@ -2,7 +2,7 @@
 
 import { clsx } from "clsx";
 import { orderBy } from "firebase/firestore";
-import { Sparkles, Star, Trash2 } from "lucide-react";
+import { Plus, Sparkles, Star, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { CheckpointForm, checkpointTypeLabels } from "@/components/checkpoint-form";
@@ -77,7 +77,7 @@ function CoursesPageContent() {
   const { settings } = useUserSettings();
   const workMinutes = settings.workMinutes ?? 25;
   const { items: terms } = useUserCollection<Term>("terms", useMemo(() => [orderBy("startDate", "desc")], []));
-  const { items: courses } = useUserCollection<Course>("courses", useMemo(() => [orderBy("createdAt", "desc")], []));
+  const { items: courses, loading: coursesLoading } = useUserCollection<Course>("courses", useMemo(() => [orderBy("createdAt", "desc")], []));
   const { items: revisionItems } = useUserCollection<RevisionItem>("revisionItems", useMemo(() => [], []));
   const { checkpointsByCourse } = useCourseCheckpoints(courses);
   // Fetched in full and grouped client-side, same as every other collection on this page (and
@@ -98,6 +98,14 @@ function CoursesPageContent() {
   // Active courses by default; finished and dropped ones a click away. Read from the derived status,
   // so a course whose end date has passed moves across on its own.
   const [view, setView] = useState<"active" | "past">("active");
+  // plan/22 X4 — the add form sits behind "Add a course" once there are courses, as on Papers: always
+  // open, it pushed your courses a screen down on a phone and took an empty 380px column on a wide one.
+  // Open when there are none yet, and when a link lands on #course-add.
+  const [addOpen, setAddOpen] = useState(false);
+  useEffect(() => {
+    if (window.location.hash === "#course-add") setAddOpen(true);
+  }, []);
+  const showAdd = addOpen || (!coursesLoading && courses.length === 0);
   const activeCourses = courses.filter((course) => effectiveCourseStatus(course, today) === "active");
   const pastCourses = courses.filter((course) => effectiveCourseStatus(course, today) !== "active");
   const shown = view === "active" ? activeCourses : pastCourses;
@@ -110,6 +118,7 @@ function CoursesPageContent() {
    * second round-trip to look it up. */
   async function handleCreateCourse(course: NewCourse) {
     const id = await createCourse(user!.uid, course);
+    setAddOpen(false);
     if (course.targetMinutesPerWeek) {
       await syncRevisionTemplate(
         user!.uid,
@@ -122,12 +131,21 @@ function CoursesPageContent() {
 
   return (
     <>
-      <SectionHeader title="Courses" eyebrow="Coursework and class schedule" />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-[380px_1fr]">
-        <section id="course-add" className="card p-5">
-          <h2 className="mb-4 text-lg font-semibold">Add a course</h2>
-          <CourseForm terms={terms} onCreate={handleCreateCourse} />
-        </section>
+      <SectionHeader title="Courses" eyebrow="Coursework and class schedule">
+        {courses.length > 0 ? (
+          <button className="btn-secondary py-1.5 text-xs" onClick={() => setAddOpen((open) => !open)} aria-expanded={showAdd}>
+            {addOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {addOpen ? "Close" : "Add a course"}
+          </button>
+        ) : null}
+      </SectionHeader>
+      <div className={clsx("grid grid-cols-[minmax(0,1fr)] gap-6", showAdd && "xl:grid-cols-[380px_1fr]")}>
+        {showAdd ? (
+          <section id="course-add" className="card p-5">
+            <h2 className="mb-4 text-lg font-semibold">Add a course</h2>
+            <CourseForm terms={terms} onCreate={handleCreateCourse} />
+          </section>
+        ) : null}
         <section className="space-y-4">
           {courses.length === 0 ? (
             <EmptyState

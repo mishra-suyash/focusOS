@@ -28,6 +28,7 @@ import {
   paperStatusLabels,
   queuePatch,
   readingOrder,
+  paperDisplayTitle,
   shelvePatch,
   totalReadingMinutes,
   unqueuePatch
@@ -122,7 +123,9 @@ export default function PapersPage() {
   const blobQuotaMb = tierLimits.blobQuotaMb;
 
   return (
-    <>
+    // plan/22 PA2 — the header sits inside the same max-w-5xl column as the cards; spanning the full
+    // width it put the buttons ~200px right of the cards' edge on a wide screen.
+    <div className="mx-auto max-w-5xl">
       <SectionHeader title="Papers" eyebrow="Reading list">
         <div className="flex flex-wrap items-center gap-2">
           <button className="btn-secondary py-1.5 text-xs" onClick={() => setAddOpen((open) => !open)} aria-expanded={addOpen || papers.length === 0}>
@@ -151,7 +154,7 @@ export default function PapersPage() {
           </span>
         </p>
       ) : null}
-      <div className="mx-auto max-w-5xl space-y-6">
+      <div className="space-y-6">
         {addOpen || papers.length === 0 ? (
           <section id="paper-add" className="card p-4 sm:p-5">
             <h2 className="mb-4 text-lg font-semibold">Add a paper</h2>
@@ -202,8 +205,8 @@ export default function PapersPage() {
                         })
                       }
                     />
-                    <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 basis-40 truncate hover:underline">
-                      {paper.title}
+                    <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 basis-40 truncate hover:underline" title={paper.title}>
+                      {paperDisplayTitle(paper.title)}
                     </Link>
                     <span className="ml-auto flex shrink-0 gap-1">
                     <button className="btn-secondary px-2 py-1 text-xs" onClick={() => triage([paper.id], "queue")}>
@@ -231,8 +234,8 @@ export default function PapersPage() {
                   return (
                     <li key={paper.id} className="flex flex-wrap items-center gap-2 rounded-md bg-ink-50 px-2 py-1.5 text-sm dark:bg-ink-800">
                       <span className="w-5 text-xs text-ink-500">{index + 1}.</span>
-                      <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 basis-40 truncate hover:underline">
-                        {paper.title}
+                      <Link href={`/papers/${paper.id}`} className="min-w-0 flex-1 basis-40 truncate hover:underline" title={paper.title}>
+                        {paperDisplayTitle(paper.title)}
                       </Link>
                       <span className="ml-auto flex shrink-0 items-center gap-1">
                       {passNo ? <span className="mr-1 text-xs text-ink-500">{PASS_LABELS[passNo]}</span> : null}
@@ -295,14 +298,17 @@ export default function PapersPage() {
                   <li key={paper.id} className="py-3 first:pt-0 last:pb-0">
                     <div className="flex items-start gap-3">
                       <div className="min-w-0 flex-1">
-                        <Link href={`/papers/${paper.id}`} className="line-clamp-2 break-words font-medium hover:underline">
-                          {paper.title}
+                        <Link href={`/papers/${paper.id}`} className="line-clamp-2 break-words font-medium hover:underline" title={paper.title}>
+                          {paperDisplayTitle(paper.title)}
                         </Link>
                         {byline ? <p className="truncate text-xs text-ink-500 dark:text-ink-400">{byline}</p> : null}
                       </div>
                       <span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-medium ${STATUS_CHIP[status]}`}>{paperStatusLabels[status]}</span>
                     </div>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    {/* plan/22 PA1 — the icons have their own column: in the same wrapping row they ended up
+                        alone on a line whenever the steps and tags wrapped on a phone. */}
+                    <div className="mt-2 flex items-start gap-3">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
                       <PaperPassSteps paper={paper} />
                       {minutes > 0 ? (
                         <span className="flex items-center gap-1 text-xs text-ink-500 dark:text-ink-400">
@@ -315,9 +321,10 @@ export default function PapersPage() {
                           {tag}
                         </span>
                       ))}
-                      <span className="ml-auto flex items-center gap-1">
+                    </div>
+                      <span className="-my-1 flex shrink-0 items-center gap-1">
                         {paper.link ? (
-                          <a className="rounded-md p-1.5 text-ink-500 hover:bg-ink-50 hover:text-ink-800 dark:hover:bg-ink-800 dark:hover:text-ink-100" href={paper.link} target="_blank" rel="noreferrer" aria-label="Open link" title="Open link">
+                          <a className="rounded-md p-2 text-ink-500 hover:bg-ink-50 hover:text-ink-800 dark:hover:bg-ink-800 dark:hover:text-ink-100" href={paper.link} target="_blank" rel="noreferrer" aria-label="Open link" title="Open link">
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>
                         ) : null}
@@ -338,7 +345,7 @@ export default function PapersPage() {
                           </>
                         ) : (
                           <button
-                            className="rounded-md p-1.5 text-ink-400 hover:bg-ink-50 hover:text-red-600 dark:hover:bg-ink-800"
+                            className="rounded-md p-2 text-ink-400 hover:bg-ink-50 hover:text-red-600 dark:hover:bg-ink-800"
                             onClick={() => setConfirmDeleteId(paper.id)}
                             aria-label="Delete paper"
                             title="Delete — to stop reading it, use Drop on its page instead"
@@ -358,6 +365,6 @@ export default function PapersPage() {
           {isEnabled("paperTools") ? <PaperGroupsPanel papers={papers} /> : null}
         </section>
       </div>
-    </>
+    </div>
   );
 }

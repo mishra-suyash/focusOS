@@ -10,7 +10,8 @@ import type { Paper } from "@/types";
 export function PaperPassSteps({ paper, className }: { paper: Pick<Paper, "pass1" | "pass2" | "pass3">; className?: string }) {
   const passes = [paper.pass1, paper.pass2, paper.pass3];
   return (
-    <ol className={clsx("flex items-center gap-1.5 text-[11px]", className)} aria-label="Reading passes">
+    // flex-wrap + min-w-0: in a narrow row the steps wrap rather than run under whatever sits beside them (plan/22).
+    <ol className={clsx("flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]", className)} aria-label="Reading passes">
       {passes.map((pass, index) => {
         const passNo = (index + 1) as 1 | 2 | 3;
         const state = pass?.status === "done" ? "done" : pass?.status === "in_progress" ? "doing" : "todo";
@@ -19,14 +20,15 @@ export function PaperPassSteps({ paper, className }: { paper: Pick<Paper, "pass1
           <li key={passNo} className="flex min-w-0 items-center gap-1.5">
             <span
               className={clsx(
-                "h-1.5 w-8 shrink-0 rounded-full sm:w-10",
+                "h-1.5 w-6 shrink-0 rounded-full sm:w-10",
                 state === "done" ? "bg-moss-600" : state === "doing" ? "bg-moss-600/45" : "bg-ink-200 dark:bg-ink-700"
               )}
               aria-hidden="true"
             />
-            <span className={clsx("truncate", state === "todo" ? "text-ink-400 dark:text-ink-500" : "text-ink-600 dark:text-ink-300")}>
+            <span className={clsx("truncate", state === "todo" ? "text-ink-500 dark:text-ink-400" : "text-ink-600 dark:text-ink-300")}>
               {PASS_LABELS[passNo]}
-              {state === "done" ? " ✓" : state === "doing" ? " …" : optional ? " (optional)" : ""}
+              {state === "done" ? " ✓" : state === "doing" ? " …" : null}
+              {optional ? <span className="hidden sm:inline"> (optional)</span> : null}
               <span className="sr-only">{state === "done" ? " done" : state === "doing" ? " in progress" : " not started"}</span>
             </span>
           </li>

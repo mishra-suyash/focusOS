@@ -52,7 +52,7 @@ export function TaskList({
           <article key={task.id} className="rounded-md border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-900">
             <div className="flex items-start gap-3">
               <button
-                className="mt-0.5 rounded-full text-ink-400 outline-none focus:ring-2 focus:ring-moss-500"
+                className="tap-area mt-0.5 rounded-full text-ink-400 outline-none focus:ring-2 focus:ring-moss-500"
                 onClick={() => onStatus(task, task.status === "done" ? "todo" : "done")}
                 aria-label={task.status === "done" ? "Mark task todo" : "Mark task done"}
               >

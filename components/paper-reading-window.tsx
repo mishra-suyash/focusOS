@@ -204,6 +204,12 @@ export function PaperReadingWindow({
   const [activeCategory, setActiveCategory] = useState<HighlightCategory>("claim");
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  // plan/22 R1 — below 768px the sidebar is a drawer over the PDF, not a column beside it (a column
+  // left the page ~80px wide on a phone), and it starts closed there. Read after mount so the server
+  // render and hydration agree; the toolbar's panel button opens it.
+  useEffect(() => {
+    if (sidebarIsOverlay()) setSidebarOpen(false);
+  }, []);
   // plan/17 F10 — a pass can be finished here; open on it when one is under way.
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() => (runningPassOf(paper) ? "pass" : "annotations"));
 
@@ -602,6 +608,12 @@ export function PaperReadingWindow({
     else setJumpInput(String(pageNum));
   }
 
+  /** From the drawer on a phone, jumping somewhere in the PDF closes the drawer so you see where you landed. */
+  function jumpFromSidebar(page: number) {
+    goToPage(page);
+    if (sidebarIsOverlay()) setSidebarOpen(false);
+  }
+
   function openSidebarTab(tab: SidebarTab) {
     setSidebarOpen(true);
     setSidebarTab(tab);
@@ -927,7 +939,8 @@ export function PaperReadingWindow({
           />
         </div>
 
-        <div className="ml-auto flex items-center gap-2 text-sm">
+        {/* plan/22 — wraps on a phone; unwrapped, the zoom menu ended ~100px past a 375px screen. */}
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
           <SoundscapeButton />
           <button className="btn-secondary px-2" onClick={() => goToPage(pageNum - 1)} disabled={pageNum <= 1} aria-label="Previous page">
             <ChevronLeft className="h-4 w-4" />
@@ -1015,8 +1028,15 @@ export function PaperReadingWindow({
             <Download className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">{exporting ? "Exporting..." : "Export"}</span>
           </button>
-          <button className="btn-secondary px-2" onClick={() => setSidebarOpen((v) => !v)} aria-label="Toggle sidebar" title="Toggle sidebar">
+          <button
+            className={`btn-secondary px-2 ${sidebarOpen ? "ring-2 ring-moss-500" : ""}`}
+            onClick={() => setSidebarOpen((v) => !v)}
+            aria-label="Toggle sidebar"
+            aria-expanded={sidebarOpen}
+            title="Pass, outline, pages, highlights and notes"
+          >
             <PanelRight className="h-3.5 w-3.5" />
+            <span className="text-xs md:hidden">Pass &amp; notes</span>
           </button>
           <div className="relative" ref={shortcutsRef}>
             <button
@@ -1094,7 +1114,7 @@ export function PaperReadingWindow({
       ) : null}
 
       {/* Body — the PDF itself always renders; only text-selection-based highlighting depends on a text layer. */}
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {/* The highlight draft sits beside the scroller, not in it, so it stays on screen however far the page is scrolled. */}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <div
@@ -1178,8 +1198,11 @@ export function PaperReadingWindow({
         </div>
 
         {sidebarOpen ? (
-          <aside className="flex w-full max-w-xs shrink-0 flex-col border-l border-ink-200 dark:border-ink-800">
+          <aside className="absolute inset-y-0 right-0 z-30 flex w-[min(20rem,88%)] flex-col border-l border-ink-200 bg-white shadow-xl dark:border-ink-800 dark:bg-ink-950 md:static md:z-auto md:w-full md:max-w-xs md:shrink-0 md:shadow-none">
             <div className="flex border-b border-ink-200 text-xs dark:border-ink-800">
+              <button className="px-2 text-ink-500 md:hidden" onClick={() => setSidebarOpen(false)} aria-label="Close panel">
+                <X className="h-4 w-4" />
+              </button>
               <SidebarTabButton active={sidebarTab === "pass"} onClick={() => openSidebarTab("pass")} icon={<BookOpenCheck className="h-3.5 w-3.5" />} label="Pass" />
               <SidebarTabButton active={sidebarTab === "outline"} onClick={() => openSidebarTab("outline")} icon={<List className="h-3.5 w-3.5" />} label="Outline" />
               <SidebarTabButton
@@ -1213,7 +1236,7 @@ export function PaperReadingWindow({
                 ) : !outline || outline.length === 0 ? (
                   <p className="text-xs text-ink-500">This PDF has no bookmark outline.</p>
                 ) : (
-                  <OutlineTree nodes={outline} onJump={goToPage} />
+                  <OutlineTree nodes={outline} onJump={jumpFromSidebar} />
                 )
               ) : null}
 
@@ -1226,7 +1249,7 @@ export function PaperReadingWindow({
                       aria-label={`Go to page ${n}`}
                       aria-current={n === pageNum ? "page" : undefined}
                       className={`overflow-hidden rounded-md border text-left ${n === pageNum ? "border-moss-600 ring-2 ring-moss-500" : "border-ink-200 dark:border-ink-700"}`}
-                      onClick={() => goToPage(n)}
+                      onClick={() => jumpFromSidebar(n)}
                     >
                       {thumbnails[n] ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -1249,7 +1272,7 @@ export function PaperReadingWindow({
                   ) : (
                     annotationsByPage.map(([page, list]) => (
                       <div key={page}>
-                        <button className="label mb-1 hover:text-moss-700 dark:hover:text-moss-400" onClick={() => goToPage(page)}>
+                        <button className="label mb-1 hover:text-moss-700 dark:hover:text-moss-400" onClick={() => jumpFromSidebar(page)}>
                           Page {page}
                         </button>
                         <div className="space-y-1.5">
@@ -1258,7 +1281,10 @@ export function PaperReadingWindow({
                               key={annotation.id}
                               annotation={annotation}
                               focused={focusedAnnotation?.id === annotation.id}
-                              onShow={() => showAnnotation(annotation)}
+                              onShow={() => {
+                                showAnnotation(annotation);
+                                if (sidebarIsOverlay()) setSidebarOpen(false);
+                              }}
                               onEdit={(patch) => editAnnotation(annotation, patch)}
                               onRemove={() => removeAnnotation(annotation)}
                             />
@@ -1706,6 +1732,11 @@ function HighlightCard({
       )}
     </div>
   );
+}
+
+/** Below Tailwind's md breakpoint the sidebar overlays the PDF (plan/22 R1). */
+function sidebarIsOverlay(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches;
 }
 
 function SidebarTabButton({ active, onClick, icon, label }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string }) {

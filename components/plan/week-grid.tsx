@@ -464,11 +464,15 @@ export function ProposalInspector({
   const placed = proposal.fits || Boolean(proposal.startTime && proposal.startTime !== "00:00");
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md bg-ink-50 px-3 py-2 text-xs dark:bg-ink-800">
-      <span className="min-w-0 basis-full truncate sm:min-w-40 sm:flex-1 sm:basis-auto">
+    // plan/22 W1 — always two lines: what it is, then where it goes. As one wrapping row the controls
+    // broke wherever the title's length put them, so day/time/minutes sat on different lines from
+    // one row to the next and a column of rows couldn't be scanned.
+    <div className="rounded-md bg-ink-50 px-3 py-2 text-xs dark:bg-ink-800">
+      <p className="truncate" title={chip ? `${proposal.title} · ${chip}` : proposal.title}>
         {proposal.title}
         {chip ? <span className="ml-1 text-ink-500">· {chip}</span> : null}
-      </span>
+      </p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
       {pinOptions && onPin ? (
         <select
           className="input w-full py-1 text-xs sm:w-44"
@@ -486,7 +490,7 @@ export function ProposalInspector({
         </select>
       ) : null}
       <select
-        className="input min-w-0 flex-1 py-1 text-xs sm:w-28 sm:flex-none"
+        className="input w-28 min-w-0 py-1 text-xs"
         aria-label={`Day for ${proposal.title}`}
         value={placed ? proposal.dateKey : ""}
         disabled={disabled}
@@ -552,8 +556,9 @@ export function ProposalInspector({
           </button>
         </span>
       )}
-      {invalidReason ? <span className="w-full text-[11px] text-red-600 dark:text-red-400">{invalidReason}</span> : null}
-      {notice && !invalidReason ? <span className="w-full text-[11px] text-ink-500">{notice}</span> : null}
+      </div>
+      {invalidReason ? <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{invalidReason}</p> : null}
+      {notice && !invalidReason ? <p className="mt-1 text-[11px] text-ink-500">{notice}</p> : null}
     </div>
   );
 }

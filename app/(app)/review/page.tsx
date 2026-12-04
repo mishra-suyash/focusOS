@@ -191,7 +191,7 @@ function ReviewPageContent() {
               {GRADE_BUTTONS.map((button) => (
                 <button key={button.grade} className="btn-secondary flex-col py-3 text-sm" onClick={() => grade(button.grade)}>
                   {button.label}
-                  <span className="mt-1 text-xs text-ink-400">({button.hint})</span>
+                  <span className="mt-1 hidden text-xs text-ink-400 sm:inline">({button.hint})</span>
                 </button>
               ))}
             </div>
@@ -204,7 +204,7 @@ function ReviewPageContent() {
                 <p className="mt-4 text-lg leading-8">{fallbackRecallPrompt(current.title)}</p>
                 <p className="mt-2 text-xs text-ink-500">Think it through, then reveal — retrieval is the point, not recognition.</p>
                 <button className="btn-primary mt-6" onClick={() => setRevealed(true)}>
-                  Show answer (space)
+                  Show answer<span className="hidden sm:inline"> (space)</span>
                 </button>
               </>
             ) : (
@@ -218,7 +218,7 @@ function ReviewPageContent() {
                   {GRADE_BUTTONS.map((button) => (
                     <button key={button.grade} className="btn-secondary flex-col py-3 text-sm" onClick={() => grade(button.grade)}>
                       {button.label}
-                      <span className="mt-1 text-xs text-ink-400">({button.hint})</span>
+                      <span className="mt-1 hidden text-xs text-ink-400 sm:inline">({button.hint})</span>
                     </button>
                   ))}
                 </div>

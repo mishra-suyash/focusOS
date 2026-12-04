@@ -59,7 +59,7 @@ export function DayShapeSettings() {
                 aria-label={`${label} window ${index + 1} end`}
                 onChange={(e) => setRanges(kind, ranges.map((item, i) => (i === index ? { ...item, endTime: e.target.value } : item)))}
               />
-              <button type="button" className="text-ink-400 hover:text-red-600" aria-label={`Remove ${label.toLowerCase()} window ${index + 1}`} onClick={() => setRanges(kind, ranges.filter((_, i) => i !== index))}>
+              <button type="button" className="tap-area text-ink-400 hover:text-red-600" aria-label={`Remove ${label.toLowerCase()} window ${index + 1}`} onClick={() => setRanges(kind, ranges.filter((_, i) => i !== index))}>
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>

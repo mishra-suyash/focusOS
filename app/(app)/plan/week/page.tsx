@@ -1761,7 +1761,7 @@ function PlanWeekContent() {
         <div className="min-w-0 flex-1">
           <p className="text-sm text-ink-500">
             <span className="font-semibold text-ink-950 dark:text-ink-50">{formatHours(totals.toPlace)}</span> to place, of{" "}
-            {formatHours(capacity.freeMinutes)} free{weekStart <= todayK ? " from now" : ""}
+            {formatHours(capacity.freeMinutes)} free{weekStart <= todayK ? <span className="hidden sm:inline"> from now</span> : null}
             {/* The breakdown is detail: on a phone the sticky bar stays one short line plus Commit. */}
             <span className="ml-2 hidden text-xs sm:inline">
               · {formatHours(totals.placed)} placed
@@ -1776,8 +1776,10 @@ function PlanWeekContent() {
             />
           </div>
           {totals.toPlace > capacity.freeMinutes ? (
-            <p className="mt-1 text-xs text-red-600 dark:text-red-400">
-              {formatHours(totals.toPlace - capacity.freeMinutes)} more than the free time left — lower a target in step 3 or dismiss something.
+            // plan/22 W2 — the full sentence wrapped to three red lines on a phone, in a bar that never scrolls away.
+            <p className="mt-1 text-xs text-red-600 dark:text-red-400" title="Lower a target in step 3 or dismiss something.">
+              {formatHours(totals.toPlace - capacity.freeMinutes)} more than the free time left
+              <span className="hidden sm:inline"> — lower a target in step 3 or dismiss something.</span>
             </p>
           ) : null}
         </div>
@@ -1899,7 +1901,7 @@ function PlanWeekContent() {
                 <div className="mb-1 flex items-center justify-between gap-1">
                   <p className="font-medium">{DAY_LABELS[i]} {d.slice(5)}</p>
                   <button
-                    className="text-[10px] text-ink-500 underline decoration-dotted hover:text-ink-700 dark:hover:text-ink-300"
+                    className="-my-1.5 -mr-1 px-1 py-1.5 text-[10px] text-ink-500 underline decoration-dotted hover:text-ink-700 dark:hover:text-ink-300"
                     onClick={() => {
                       if (!user) return;
                       if (dayOff) {
@@ -2266,10 +2268,10 @@ function PlanWeekContent() {
             <thead>
               <tr className="text-left text-xs text-ink-500">
                 <th className="py-1">Work</th>
-                <th className="py-1 pl-3 text-right">Asked</th>
-                <th className="py-1 pl-3 text-right">Placed</th>
-                <th className="py-1 pl-3 text-right">Dismissed</th>
-                <th className="py-1 pl-3 text-right">To place</th>
+                <th className="whitespace-nowrap py-1 pl-2 text-right sm:pl-3">Asked</th>
+                <th className="whitespace-nowrap py-1 pl-2 text-right sm:pl-3">Placed</th>
+                <th className="whitespace-nowrap py-1 pl-2 text-right sm:pl-3">Dismissed</th>
+                <th className="whitespace-nowrap py-1 pl-2 text-right sm:pl-3">To place</th>
               </tr>
             </thead>
             <tbody>
@@ -2281,9 +2283,9 @@ function PlanWeekContent() {
                       {row.label}
                       {row.detail ? <span className="block text-xs text-ink-500">{row.detail}</span> : null}
                     </td>
-                    <td className="py-1.5 pl-3 text-right">{formatHours(row.ask)}</td>
-                    <td className="py-1.5 pl-3 text-right">{formatHours(row.placed)}</td>
-                    <td className="py-1.5 pl-3 text-right">
+                    <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">{formatHours(row.ask)}</td>
+                    <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">{formatHours(row.placed)}</td>
+                    <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">
                       {row.dismissed > 0 ? (
                         <>
                           {formatHours(row.dismissed)}{" "}
@@ -2299,7 +2301,7 @@ function PlanWeekContent() {
                         "—"
                       )}
                     </td>
-                    <td className="py-1.5 pl-3 text-right">
+                    <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">
                       {formatHours(toPlace)}
                       {toPlace > 0 ? <span className="block text-xs text-ink-500">{sittingShape(row.sittings)}</span> : null}
                     </td>
@@ -2308,10 +2310,10 @@ function PlanWeekContent() {
               })}
               <tr className="border-t-2 border-ink-200 font-medium dark:border-ink-700">
                 <td className="py-1.5 pr-2">Total</td>
-                <td className="py-1.5 pl-3 text-right">{formatHours(totals.ask)}</td>
-                <td className="py-1.5 pl-3 text-right">{formatHours(totals.placed)}</td>
-                <td className="py-1.5 pl-3 text-right">{totals.dismissed > 0 ? formatHours(totals.dismissed) : "—"}</td>
-                <td className="py-1.5 pl-3 text-right">{formatHours(totals.toPlace)}</td>
+                <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">{formatHours(totals.ask)}</td>
+                <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">{formatHours(totals.placed)}</td>
+                <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">{totals.dismissed > 0 ? formatHours(totals.dismissed) : "—"}</td>
+                <td className="whitespace-nowrap py-1.5 pl-2 text-right sm:pl-3">{formatHours(totals.toPlace)}</td>
               </tr>
             </tbody>
           </table>
