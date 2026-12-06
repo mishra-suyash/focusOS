@@ -28,7 +28,7 @@
  *   planned minutes.
  */
 import { isScoredSitting } from "@/lib/gamify";
-import { isFixedSlot, isLockedSlot, minutesFromTime, minutesToTime, REST_SLOT_TYPES, slotDuration, sortedSlots } from "@/lib/schedule";
+import { isFixedSlot, isLockedSlot, minutesFromTime, minutesToTime, isRestLikeSlot, slotDuration, sortedSlots } from "@/lib/schedule";
 import { slotCoverageMinutes } from "@/lib/tracking";
 import type { PomodoroSession, ScheduleSlot } from "@/types";
 
@@ -104,7 +104,7 @@ export function earlyStartOffer(
       const worked = slot.status === "completed" || slotCoverageMinutes(slot, sessionsOnDate) > 0;
       if (!worked && slot.status !== "skipped") return null;
       current = { slot, markDone: slot.status !== "skipped", minutesCut };
-    } else if (REST_SLOT_TYPES.has(slot.type)) {
+    } else if (isRestLikeSlot(slot)) {
       current = { slot, markDone: false, minutesCut };
     } else {
       return null;

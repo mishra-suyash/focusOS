@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 import { useFocusSession } from "@/components/focus-session-provider";
+import { useToast } from "@/components/toast-host";
 import { useUserSettings } from "@/hooks/use-user-settings";
 import { updatePaper } from "@/lib/firestore";
 import { canStartReading, DEFAULT_READING_HABIT, nextReadingPass, PASS_LABELS, sittingMinutesFor, startPassPatch } from "@/lib/papers";
@@ -18,8 +19,10 @@ export type StartSittingResult = "started" | "resumed" | "needsGoal" | "busy";
  * 1. the focus timer starts, armed to the sitting's length — it is the only clock (§5.5);
  * 2. the pass the paper is owed *now* starts or resumes. Owed now, not the `passNo` frozen onto a
  *    planned block: a block planned as "Skim" for a paper you've since skimmed is a Read sitting;
- * 3. the reader opens if there's a PDF, else the paper's link opens in a new tab and its page (with
- *    the pass panel) opens here.
+ * 3. the reader is offered, not forced: starting a sitting never moves the page you are on or opens a
+ *    browser tab (it used to, from every entry point, which pulled you out of the dashboard or the PiP
+ *    mid-day). A toast carries "Open reader" (or "Open paper" with no PDF). `UserSettings.autoOpenReader`
+ *    restores the old behaviour, and `open: true` is an explicit "take me there" (Back to the sitting).
  *
  * Refuses rather than guesses in two cases: a Skim with no reading goal (the caller asks for one —
  * the goal gate moved from planning to here, F8), and a different focus session already running.
@@ -28,6 +31,7 @@ export function useReadingSitting() {
   const { user } = useAuth();
   const router = useRouter();
   const focus = useFocusSession();
+  const toast = useToast();
   const { settings } = useUserSettings();
   const habitMinutes = settings.readingHabit?.minutes ?? DEFAULT_READING_HABIT.minutes;
   const minChunkMinutes = settings.minChunkMinutes ?? DEFAULT_MIN_CHUNK_MINUTES;
@@ -40,8 +44,10 @@ export function useReadingSitting() {
     slotId?: string;
     /** What's left of that block — wins over the computed length when given. */
     minutes?: number;
-    /** Default true. False when the caller is already on the page the sitting should show. */
+    /** False when the caller is already on the page the sitting should show: nothing to offer. */
     navigate?: boolean;
+    /** The person asked to be taken to the paper (e.g. "Back to the sitting"): open it whatever `autoOpenReader` says. */
+    open?: boolean;
     /** The opt-in Deep dive: started from its own section, it is never "owed" (`nextReadingPass` is
      * null once a Read ends anything but "persevere"), so it is named here or it never begins. */
     deepDive?: boolean;
@@ -55,7 +61,7 @@ export function useReadingSitting() {
     if (focus.focusInProgress) {
       if (focus.paperId !== paper.id) return "busy";
       if (focus.phase === "paused") focus.toggleRunning();
-      if (navigate) openPaper(paper);
+      if (navigate) offerPaper(paper, opts.open);
       return "resumed";
     }
 
@@ -78,8 +84,21 @@ export function useReadingSitting() {
       ...(passNo ? { passNo } : {}),
       minutes
     });
-    if (navigate) openPaper(paper);
+    if (navigate) offerPaper(paper, opts.open);
     return "started";
+  }
+
+  /** Opens the paper now when asked to (or when the person turned auto-open on); otherwise says it is available. */
+  function offerPaper(paper: Paper, open = false) {
+    if (open || settings.autoOpenReader) {
+      openPaper(paper);
+      return;
+    }
+    toast({
+      message: `Reading started: ${paper.title}`,
+      action: { label: paper.fileId ? "Open reader" : "Open paper", onClick: () => openPaper(paper) },
+      ms: 10000
+    });
   }
 
   function openPaper(paper: Paper) {

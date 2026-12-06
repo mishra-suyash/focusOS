@@ -56,6 +56,13 @@ export function ReadingHabitSettings() {
           />
         </label>
         <label className="flex items-center justify-between gap-3 text-sm">
+          <span>
+            Open the reader when a sitting starts
+            <span className="block text-xs text-ink-500">Off: starting a sitting leaves you where you are, with an &ldquo;Open reader&rdquo; button.</span>
+          </span>
+          <input type="checkbox" checked={Boolean(settings.autoOpenReader)} onChange={(e) => update({ autoOpenReader: e.target.checked })} />
+        </label>
+        <label className="flex items-center justify-between gap-3 text-sm">
           <span>Preferred time</span>
           <select className="input w-36" value={habit.timeOfDay ?? ""} onChange={(e) => save({ timeOfDay: (e.target.value || undefined) as ReadingHabit["timeOfDay"] })}>
             <option value="">Any time</option>

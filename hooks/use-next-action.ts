@@ -17,7 +17,7 @@ import { scheduleDayKey, sessionSlotDayKey, weekDates, weekStartKey } from "@/li
 import { pickNextAction, type NextAction } from "@/lib/next-action";
 import { describeObjective, sittingStartArgs, type SittingStartArgs } from "@/lib/objectives";
 import { defaultVariant } from "@/lib/early-start";
-import { currentMinute, getActiveSlot, getNextSlot, minutesFromTime, REST_SLOT_TYPES, sortedSlots } from "@/lib/schedule";
+import { currentMinute, getActiveSlot, getNextSlot, isRestLikeSlot, minutesFromTime, sortedSlots } from "@/lib/schedule";
 import { dayShapeWindows } from "@/lib/weekplan";
 import type { Course, DailySchedule, Goal, Paper, PomodoroSession, ScheduleSlot, Task } from "@/types";
 
@@ -92,7 +92,7 @@ export function useNextAction(todayKey: string): {
   const argsFor = (slot: ScheduleSlot) => sittingStartArgs(slot, describeObjective(slot, ctx), todaysSessions);
 
   const activeSlot = getActiveSlot(slots, minute);
-  const active = activeSlot && activeSlot.type !== "class" && !REST_SLOT_TYPES.has(activeSlot.type) ? { slot: activeSlot, startArgs: argsFor(activeSlot) } : null;
+  const active = activeSlot && activeSlot.type !== "class" && !isRestLikeSlot(activeSlot) ? { slot: activeSlot, startArgs: argsFor(activeSlot) } : null;
 
   function startSitting(slot: ScheduleSlot, startArgs: FocusStartArgs) {
     // A block whose time hasn't come yet (Up next's "starts in 10 minutes") is moved to start now
@@ -111,7 +111,7 @@ export function useNextAction(todayKey: string): {
   }
 
   const slot = action?.slot;
-  let startArgs = slot && slot.type !== "class" && !REST_SLOT_TYPES.has(slot.type) ? argsFor(slot) : null;
+  let startArgs = slot && slot.type !== "class" && !isRestLikeSlot(slot) ? argsFor(slot) : null;
   // An upcoming block starts by being moved to now (`startSitting` above), so its Start label names
   // the length it will actually run, not the length it has before the move.
   const early = earlyStart.offer;

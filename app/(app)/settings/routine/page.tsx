@@ -7,7 +7,7 @@ import { TypedTimeInput } from "@/components/plan/typed-time-input";
 import { useRoutineResync } from "@/hooks/use-routine-resync";
 import { useUserSettings } from "@/hooks/use-user-settings";
 import { DEFAULT_ROUTINE_BLOCKS } from "@/lib/routine";
-import { slotTypeLabels, userSelectableSlotTypes } from "@/lib/schedule";
+import { REST_SLOT_TYPES, slotTypeLabels, userSelectableSlotTypes } from "@/lib/schedule";
 import type { RoutineBlock, ScheduleSlotType, UserSettings } from "@/types";
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -136,7 +136,11 @@ export default function RoutineSettingsPage() {
               <TypedTimeInput className="input w-24" value={block.startTime} onChange={(time) => patch(block.id, { startTime: time })} disabled={!block.enabled} />
               <span className="text-sm text-ink-500">to</span>
               <TypedTimeInput className="input w-24" value={block.endTime} onChange={(time) => patch(block.id, { endTime: time })} disabled={!block.enabled} />
-              <label className="ml-auto flex items-center gap-1.5 text-sm">
+              <label className="ml-auto flex items-center gap-1.5 text-sm" title="Off for errands (a haircut): no focus timer from this block, and it stays out of Workload and the streak.">
+                <input type="checkbox" checked={!block.noFocus} disabled={!block.enabled || REST_SLOT_TYPES.has(block.type)} onChange={(event) => patch(block.id, { noFocus: event.target.checked ? undefined : true })} />
+                Needs focus
+              </label>
+              <label className="flex items-center gap-1.5 text-sm">
                 <input type="checkbox" checked={block.enabled} onChange={(event) => patch(block.id, { enabled: event.target.checked })} />
                 Enabled
               </label>

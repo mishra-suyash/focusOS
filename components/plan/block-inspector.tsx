@@ -8,7 +8,7 @@ import { TypedTimeInput } from "@/components/plan/typed-time-input";
 import { describeObjective, objectiveChipText } from "@/lib/objectives";
 import { isActivePaper, nextReadingPass, PASS_LABELS, readingOrder } from "@/lib/papers";
 import { taskBucketLabels, taskBuckets } from "@/lib/options";
-import { isLockedSlot, minutesFromTime, minutesToTime, REST_SLOT_TYPES, slotTypeLabels, userSelectableSlotTypes } from "@/lib/schedule";
+import { isLockedSlot, minutesFromTime, minutesToTime, isRestLikeSlot, REST_SLOT_TYPES, withFocus, slotTypeLabels, userSelectableSlotTypes } from "@/lib/schedule";
 import { categoryForSlotType, MINUTES_PER_DAY, newOverlap } from "@/lib/timeline";
 import type { Checkpoint, Course, Goal, Paper, ScheduleSlot, ScheduleSlotType, Task } from "@/types";
 import { isOpenTask } from "@/lib/tasks";
@@ -184,6 +184,15 @@ export function BlockInspector({
           Tentative (time not confirmed; other blocks can still go here)
         </label>
       ) : null}
+      {!isLocked && !isClass && !REST_SLOT_TYPES.has(slot.type) && slot.type !== "meeting" ? (
+        <label className="flex items-start gap-2 text-xs text-ink-500" title="Cognitive work that produces output needs focus. An errand like a haircut doesn't: with this off there's no focus timer, and the block stays out of Workload, the day score and the streak.">
+          <input className="mt-0.5" type="checkbox" checked={!slot.noFocus} onChange={(event) => onChange(withFocus(slot, event.target.checked))} />
+          <span>
+            Needs focus
+            <span className="block text-ink-400">Off for errands (a haircut): no timer, not counted in Workload or the streak.</span>
+          </span>
+        </label>
+      ) : null}
       {slot.type === "meeting" ? (
         <input
           className="input"
@@ -283,7 +292,7 @@ export function BlockInspector({
         </div>
       </MoreOptions>
       {/* Not for sleep, meals, breaks or free time — same rule as the Now card. */}
-      {!REST_SLOT_TYPES.has(slot.type) ? (
+      {!isRestLikeSlot(slot) ? (
         <Link
           href={`/dashboard?${new URLSearchParams({
             startFocus: "1",

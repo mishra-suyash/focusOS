@@ -34,7 +34,8 @@ import { syncRevisionTemplate } from "@/lib/courses-sync";
 import { addDaysToKey, dateKeyOfIso, scheduleDayKey, sessionSlotDayKey, todayKey, weekDates, weekStartKey } from "@/lib/dates";
 import { clearDayOff, fetchCourseClassLogs, saveDailySchedule, saveWeeklyReviewFields, setDayOff, updateCourse, updateGoal, updatePaper, updateTask } from "@/lib/firestore";
 import { isGoalActiveForDate } from "@/lib/goals";
-import { computeDebtHours, computeLoadIndexStreak, daysSinceCatchUpClear, loadIndexBand, loadIndexBandLabels, loadIndexBandStyles } from "@/lib/loadindex";
+import { computeDebtHours, daysSinceCatchUpClear, loadIndexBand, loadIndexBandLabels, loadIndexBandStyles, loadIndexScope } from "@/lib/loadindex";
+import { computeOnTrackStreak, streakDaysOf, streakThresholdOf } from "@/lib/streak";
 import { taskBucketLabels } from "@/lib/options";
 import {
   DEFAULT_READING_HABIT,
@@ -1700,7 +1701,12 @@ function PlanWeekContent() {
   const onTrackDays = priorWeekLI.length - behindDays;
   const daysWithLI = [...recentDays].filter((d) => d.loadIndex).sort((a, b) => (a.date < b.date ? -1 : 1));
   const debtHours = computeDebtHours(daysSinceCatchUpClear(daysWithLI, settings.catchUpClearedOn).map((d) => d.loadIndex!));
-  const streak = computeLoadIndexStreak(daysWithLI.map((d) => d.loadIndex!));
+  const onTrackStreak = computeOnTrackStreak(streakDaysOf(daysWithLI), {
+    threshold: streakThresholdOf(settings),
+    workingDaysOfWeek: loadIndexScope(settings).workingDaysOfWeek,
+    todayKey: todayKey()
+  });
+  const streak = onTrackStreak.days;
   const avgFocus = averageFocusRating(priorWeekDays);
 
   let classesHeld = 0;

@@ -5,6 +5,22 @@ import type { DailySchedule, DayTemplate, ScheduleSlot, ScheduleSlotStatus, Sche
  * them, and no start/end prompt is shown for them. */
 export const REST_SLOT_TYPES = new Set<string>(["break", "meal", "sleep", "free"]);
 
+/**
+ * Rest as the focus machinery sees it: a rest type, or a block the person marked as needing no focus
+ * (`ScheduleSlot.noFocus`, e.g. a haircut). Nothing arms a timer from it, the idle timer doesn't follow
+ * it, and it is offered "cut this short" rather than "finished early?". Use this at every gate that asks
+ * "can a focus sitting start here?"; `REST_SLOT_TYPES` stays for the places that mean the type itself.
+ */
+export function isRestLikeSlot(slot: Pick<ScheduleSlot, "type" | "noFocus">): boolean {
+  return REST_SLOT_TYPES.has(slot.type) || Boolean(slot.noFocus);
+}
+
+/** `slot` with `noFocus` set or cleared: the key is dropped rather than stored as `false`/`undefined` (Firestore rejects undefined). */
+export function withFocus<T extends { noFocus?: true }>(slot: T, needsFocus: boolean): T {
+  const { noFocus: _drop, ...rest } = slot;
+  return (needsFocus ? rest : { ...rest, noFocus: true }) as T;
+}
+
 export const slotTypes: ScheduleSlotType[] = [
   "deep_work",
   "reading",
@@ -253,6 +269,8 @@ export function createSlot(partial: Partial<ScheduleSlot> = {}): ScheduleSlot {
     chunk: partial.chunk,
     plannedMinutes: partial.plannedMinutes,
     tentative: partial.tentative,
+    // Dropped here, a "haircut" block would turn back into focus work on every rebuild.
+    ...(partial.noFocus ? { noFocus: true as const } : {}),
     meeting: partial.meeting,
     // plan/21 F3/F8 — who placed it and the wrap-up's answer, which must survive a rebuild the same way.
     source: partial.source,

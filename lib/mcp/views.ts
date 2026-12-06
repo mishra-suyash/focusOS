@@ -69,6 +69,7 @@ export function blockView(slot: ScheduleSlot, ctx: { dateKey: string; scheduleDa
     nextUp: slot.objectiveRef?.kind === "readingHabit" && timing !== "past" ? ctx.nextReading : undefined,
     note: slot.note || undefined,
     tentative: slot.tentative || undefined,
+    noFocus: slot.noFocus || undefined,
     meeting: slot.meeting,
     // plan/21 F3/F8 — who placed it (absent = the person) and the person's own wrap-up answer.
     source: slot.source === "butler" ? "butler" : undefined,

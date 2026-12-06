@@ -12,6 +12,7 @@ import { DayShapeSettings } from "@/components/day-shape-settings";
 import { GoogleCalendarSettings } from "@/components/google-calendar-settings";
 import { InfoHint } from "@/components/info-hint";
 import { ReadingHabitSettings } from "@/components/reading-habit-settings";
+import { StreakSettings } from "@/components/streak-settings";
 import { TermsPanel } from "@/components/terms-panel";
 import { useSoundscape } from "@/components/soundscape-provider";
 import { useTheme } from "@/components/theme-provider";
@@ -206,6 +207,7 @@ export default function SettingsPage() {
         </section>
         <DayShapeSettings />
         <ReadingHabitSettings />
+        <StreakSettings />
         <section className="card p-5">
           <h2 className="mb-4 text-lg font-semibold">Floating widget</h2>
           <p className="mb-3 text-xs text-ink-500">

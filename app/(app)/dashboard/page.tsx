@@ -41,7 +41,8 @@ import { categoryLabels } from "@/lib/options";
 import { useReleaseSittings } from "@/hooks/use-release-sittings";
 import { computeStatusPatch } from "@/lib/tasks";
 import { todayMetrics } from "@/lib/analytics";
-import { buildLoadIndexSnapshot, computeDebtHours, computeLoadIndexStreak, daysSinceCatchUpClear, loadIndexScope } from "@/lib/loadindex";
+import { buildLoadIndexSnapshot, computeDebtHours, daysSinceCatchUpClear, loadIndexScope } from "@/lib/loadindex";
+import { computeOnTrackStreak, streakDaysOf, streakThresholdOf } from "@/lib/streak";
 import { downloadDailyFramePdf } from "@/lib/pdf";
 import { plannedWorkOf } from "@/lib/planned-work";
 import { createSlot, currentMinute, minutesToTime, sortedSlots } from "@/lib/schedule";
@@ -61,6 +62,9 @@ export default function DashboardPage() {
     </Suspense>
   );
 }
+
+/** Day records the dashboard reads: the streak can outlive a month now that it forgives slips; catch-up hours only read the last 14. */
+const STREAK_HISTORY_DAYS = 120;
 
 function DashboardContent() {
   const { user } = useAuth();
@@ -84,7 +88,7 @@ function DashboardContent() {
   const { items: papers, loading: papersLoading } = useUserCollection<Paper>("papers", useMemo(() => [orderBy("createdAt", "desc")], []));
   const { items: courses } = useUserCollection<Course>("courses", useMemo(() => [orderBy("createdAt", "desc")], []));
   const { items: goals } = useUserCollection<Goal>("goals", useMemo(() => [orderBy("createdAt", "desc")], []));
-  const { items: recentDays } = useUserCollection<Day>("days", useMemo(() => [orderBy("date", "desc"), limit(30)], []));
+  const { items: recentDays } = useUserCollection<Day>("days", useMemo(() => [orderBy("date", "desc"), limit(STREAK_HISTORY_DAYS)], []));
   const { allCheckpoints } = useCourseCheckpoints(courses);
   const { dueCount, reviewedTodayCount } = useRevisionCounts(today);
   const dailySchedule = dailySchedules.find((item) => item.dateKey === today);
@@ -119,7 +123,11 @@ function DashboardContent() {
   const chronologicalLI = [...recentDays].filter((d) => d.loadIndex).sort((a, b) => (a.date < b.date ? -1 : 1));
   // Catch-up counts only days after the last clear; the streak still reads every day.
   const debtHours = computeDebtHours(daysSinceCatchUpClear(chronologicalLI, settings.catchUpClearedOn).map((d) => d.loadIndex!));
-  const liStreak = computeLoadIndexStreak(chronologicalLI.map((d) => d.loadIndex!));
+  const liStreak = computeOnTrackStreak(streakDaysOf(chronologicalLI), {
+    threshold: streakThresholdOf(settings),
+    workingDaysOfWeek: loadIndexScope(settings).workingDaysOfWeek,
+    todayKey: today
+  });
   // plan/16 §5.7 — the same hook the floating widget's "Next" card uses, so the two surfaces can't
   // disagree about what's next or about what a session started from it should arm and attribute
   // (acceptance criteria #21/#22). It was inline `pickNextAction` here before the PiP needed it too.
@@ -464,6 +472,7 @@ function DashboardContent() {
               pace={workloadPace}
               debtHours={widgets.has("catchUpHours") ? debtHours : undefined}
               streak={liStreak}
+              streakThreshold={streakThresholdOf(settings)}
               dayOff={Boolean(day?.dayOff)}
               catchUpClearedOn={settings.catchUpClearedOn}
               onClearCatchUp={() => {

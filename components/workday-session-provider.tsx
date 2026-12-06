@@ -27,7 +27,7 @@ import {
 } from "@/lib/firestore";
 import { isModuleEnabled } from "@/lib/features";
 import { buildLoadIndexSnapshot, loadIndexScope } from "@/lib/loadindex";
-import { currentMinute, getActiveSlot, minutesFromTime, REST_SLOT_TYPES, scheduleFromTemplate, sortedSlots } from "@/lib/schedule";
+import { currentMinute, getActiveSlot, isRestLikeSlot, minutesFromTime, REST_SLOT_TYPES, scheduleFromTemplate, sortedSlots } from "@/lib/schedule";
 import { materializeBuiltinDayTemplate, resolvePackBreakDayTemplate, resolvePackWorkdayTemplate } from "@/lib/templates/builtin";
 import { isBreakMode } from "@/lib/terms";
 import { computeDayScore, isScoredSitting } from "@/lib/gamify";
@@ -187,7 +187,7 @@ export function WorkdaySessionProvider({ children }: { children: React.ReactNode
         fireReminder("hydration", "Time for a water break. Stay hydrated.");
         return;
       }
-      const inRestSlot = schedule ? REST_SLOT_TYPES.has(getActiveSlot(sortedSlots(schedule.slots))?.type ?? "") : false;
+      const inRestSlot = schedule ? isRestLikeSlot(getActiveSlot(sortedSlots(schedule.slots)) ?? { type: "custom" }) : false;
       if (inRestSlot) {
         lastBreakRef.current = now;
         return;

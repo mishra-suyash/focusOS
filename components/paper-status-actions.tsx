@@ -60,7 +60,7 @@ export function PaperStatusActions({
 
   async function read() {
     setMessage("");
-    const result = await startSitting({ paper, library, sessions });
+    const result = await startSitting({ paper, library, sessions, open: running && runningPaperId === paper.id });
     if (result === "busy") setMessage("Another focus session is in progress — finish it first.");
     if (result === "needsGoal") setMessage("needsGoal");
   }

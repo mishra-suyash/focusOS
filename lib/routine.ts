@@ -41,11 +41,11 @@ export function routineSlotsForDate(blocks: RoutineBlock[], dateKey: string): Sc
   const dayOfWeek = getDay(parseISO(dateKey));
   const accepted: ScheduleSlot[] = [];
 
-  function tryAccept(id: string, title: string, type: RoutineBlock["type"], startTime: string, endTime: string) {
+  function tryAccept(id: string, title: string, type: RoutineBlock["type"], startTime: string, endTime: string, noFocus?: true) {
     const start = minutesFromTime(startTime);
     const end = minutesFromTime(endTime);
     if (rangeOverlapsSlots(start, end, accepted)) return;
-    accepted.push({ id, title, type, startTime, endTime, status: "upcoming", locked: true });
+    accepted.push({ id, title, type, startTime, endTime, status: "upcoming", locked: true, ...(noFocus ? { noFocus } : {}) });
   }
 
   for (const block of blocks) {
@@ -59,10 +59,10 @@ export function routineSlotsForDate(blocks: RoutineBlock[], dateKey: string): Sc
     if (startMinutes === endMinutes) continue;
     const crossesMidnight = endMinutes < startMinutes;
     if (crossesMidnight) {
-      tryAccept(`routine-${block.id}-wake`, block.label, block.type, "00:00", block.endTime);
-      tryAccept(`routine-${block.id}-bed`, block.label, block.type, block.startTime, "24:00");
+      tryAccept(`routine-${block.id}-wake`, block.label, block.type, "00:00", block.endTime, block.noFocus);
+      tryAccept(`routine-${block.id}-bed`, block.label, block.type, block.startTime, "24:00", block.noFocus);
     } else {
-      tryAccept(`routine-${block.id}`, block.label, block.type, block.startTime, block.endTime);
+      tryAccept(`routine-${block.id}`, block.label, block.type, block.startTime, block.endTime, block.noFocus);
     }
   }
 
@@ -101,7 +101,7 @@ export function resyncRoutineOnDay(params: { dateKey: string; slots: ScheduleSlo
       continue;
     }
     released.push(...beneath);
-    accepted.push(slots.find((slot) => slot.id === block.id && slot.startTime === block.startTime && slot.endTime === block.endTime && slot.title === block.title) ?? block);
+    accepted.push(slots.find((slot) => slot.id === block.id && slot.startTime === block.startTime && slot.endTime === block.endTime && slot.title === block.title && Boolean(slot.noFocus) === Boolean(block.noFocus)) ?? block);
   }
 
   const next = sortedSlots([...kept.filter((slot) => !released.includes(slot)), ...accepted]);

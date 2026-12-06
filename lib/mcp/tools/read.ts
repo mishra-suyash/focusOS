@@ -11,7 +11,8 @@ import { userCol, userRef } from "@/lib/admin-writes";
 import { effectiveCourseStatus, isFromDroppedCourse, plannableTasks } from "@/lib/courses";
 import { addDaysToKey, weekDates, weekStartKey } from "@/lib/dates";
 import { goalWeekPace, overdueMilestones } from "@/lib/goals";
-import { computeCourseCoverage, computeDebtHours, daysSinceCatchUpClear, computeLoadIndexStreak, loadIndexBand, loadIndexBandLabels } from "@/lib/loadindex";
+import { computeOnTrackStreak, streakDaysOf, streakThresholdOf } from "@/lib/streak";
+import { computeCourseCoverage, computeDebtHours, daysSinceCatchUpClear, loadIndexBand, loadIndexBandLabels, loadIndexScope } from "@/lib/loadindex";
 import { computeDayReadout, formatDayReadout, isScoredSitting } from "@/lib/gamify";
 import { compact, fail, isPlainId, ok, paginate, requireModule, type ToolContext } from "@/lib/mcp/context";
 import { dayAsOpened } from "@/lib/mcp/day";
@@ -150,14 +151,15 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
     scheduleDay === today ? Promise.resolve(workload.day ? ({ ...workload.day, id: today } as Day) : null) : ctx.get<Day>("days", scheduleDay),
     ctx.get<WeeklyReview>("weeklyReviews", weekOf(today)),
     userRef(ctx.uid).get().then((doc) => doc.data() as { displayName?: string } | undefined),
-    // The dashboard's history window: the 30 latest day records (app/(app)/dashboard/page.tsx).
-    userCol(ctx.uid, "days").orderBy("date", "desc").limit(30).get().then((snap) => {
+    // The dashboard's history window: the 120 latest day records (app/(app)/dashboard/page.tsx).
+    userCol(ctx.uid, "days").orderBy("date", "desc").limit(120).get().then((snap) => {
       ctx.meter.reads += Math.max(1, snap.size);
       return snap.docs.map((doc) => doc.data() as Day);
     })
   ]);
   const historyDays = recentDays.filter((d) => d.loadIndex && d.date <= today).sort((a, b) => a.date.localeCompare(b.date));
   const history = historyDays.map((d) => d.loadIndex!);
+  const onTrackStreak = computeOnTrackStreak(streakDaysOf(historyDays), { threshold: streakThresholdOf(settings), workingDaysOfWeek: loadIndexScope(settings).workingDaysOfWeek, todayKey: today });
   const catchUpDays = modules.has("workload")
     ? await catchUpBreakdown(ctx, daysSinceCatchUpClear(historyDays, settings.catchUpClearedOn).map((d) => ({ date: d.date, requiredMinutes: d.loadIndex!.requiredMinutes, actualMinutes: d.loadIndex!.actualMinutes })), sessions, frame.slotDay, frame.scheduleDay, minute)
     : [];
@@ -232,7 +234,15 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
               workingWindow: settings.workingWindow
             })
           ),
-          onTrackStreakDays: computeLoadIndexStreak(history),
+          onTrackStreakDays: onTrackStreak.days,
+          onTrackStreak: {
+            days: onTrackStreak.days,
+            threshold: streakThresholdOf(settings),
+            forgivenSlips: onTrackStreak.forgiven,
+            forgivenDates: onTrackStreak.forgivenDates.length > 0 ? onTrackStreak.forgivenDates : undefined,
+            slipsBanked: onTrackStreak.slipsBanked,
+            note: `Days in a row Workload reached ${streakThresholdOf(settings)} (the person's streak threshold, 0.8/0.9/1.0). Days off and non-working days with nothing planned don't count or break it. Every 7 counted days earn one forgiven slip: a long streak survives an isolated bad day (never two in a row), which adds nothing to the count.`
+          },
           catchUpHours14Days: computeDebtHours(daysSinceCatchUpClear(historyDays, settings.catchUpClearedOn).map((d) => d.loadIndex!)),
           catchUpClearedOn: settings.catchUpClearedOn ? `${settings.catchUpClearedOn} (the person cleared catch-up hours; only later days count)` : undefined,
           catchUpBreakdown: compact({

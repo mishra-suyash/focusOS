@@ -22,7 +22,7 @@ export const copy = {
   planned: { label: "Planned" },
   done: { label: "Done" },
   catchUpHours: { label: "Catch-up hours", hint: "Planned work you didn't get to over the last two weeks (since you last cleared it)" },
-  onTrackStreak: { label: "On-track streak", hint: "Days in a row you hit your planned workload" },
+  onTrackStreak: { label: "On-track streak", hint: "Days in a row your Workload reached your streak threshold (Settings). Days off don't count or break it, and every 7 days you earn one forgiven slip: a long streak survives an isolated bad day." },
   dayScore: {
     label: "Day score",
     hint: "0-100 from your own logged minutes, finished sittings, and workload band. While the day is still running it shows pace instead — how you're doing against the sittings that have already ended. A day with nothing planned isn't scored, and neither is a day off."

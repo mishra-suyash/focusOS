@@ -174,15 +174,7 @@ export function daysSinceCatchUpClear<T extends { date: string }>(days: T[], cle
   return clearedOn ? days.filter((day) => day.date > clearedOn) : days;
 }
 
-/** Consecutive most-recent days with LI >= 0.9 (plan §10.2's streak, replacing the old pomodoro streak). `history` must be chronological, most recent last. */
-export function computeLoadIndexStreak(history: Pick<LoadIndexSnapshot, "value">[]): number {
-  let streak = 0;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    if (history[i].value < 0.9) break;
-    streak += 1;
-  }
-  return streak;
-}
+/** The on-track streak lives in lib/streak.ts (`computeOnTrackStreak`): threshold, days off and forgiven slips. */
 
 /**
  * `topics revised >= 1 time / topics logged` for one course (plan §10.2) —

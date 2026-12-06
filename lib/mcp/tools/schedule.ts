@@ -80,7 +80,7 @@ function editableRefusal(slot: ScheduleSlot, day: DayContext): string | null {
 }
 
 /** A sitting outside the bounds could never close: the timer is clamped to the cap, and closing needs 60% coverage. */
-async function boundsRefusal(ctx: ToolContext, slot: Pick<ScheduleSlot, "type" | "startTime" | "endTime" | "title">): Promise<string | null> {
+async function boundsRefusal(ctx: ToolContext, slot: Pick<ScheduleSlot, "type" | "noFocus" | "startTime" | "endTime" | "title">): Promise<string | null> {
   if (!isScoredSitting(slot)) return null;
   const { maxChunkMinutes, minChunkMinutes } = sittingBounds(await ctx.settings());
   const minutes = minutesFromTime(slot.endTime) - minutesFromTime(slot.startTime);
@@ -229,7 +229,13 @@ const blockFields = {
   courseId: z.string().optional(),
   bucket: z.enum(["goal", "assignment", "backlog", "revision"]).optional(),
   objective: objectiveInput.optional(),
-  note: z.string().max(500).optional()
+  note: z.string().max(500).optional(),
+  noFocus: z
+    .boolean()
+    .optional()
+    .describe(
+      "true for a block that needs no focus: an errand or appointment (a haircut, a dentist, a pickup) rather than cognitive work that produces output. FocusLab then starts no focus timer from it, and it stays out of Workload, catch-up hours, the day score, the wrap-up and the on-track streak; the sitting length bounds don't apply. Default (absent/false): the block is work that needs focus. Set it when proposing or adding anything that isn't deep work, reading, writing or admin you'd sit down to do."
+    )
 };
 
 interface ResolvedObjective {
@@ -308,7 +314,7 @@ async function workRefusal(ctx: ToolContext, refs: { courseId?: string; bucket?:
   return null;
 }
 
-type BlockInput = { title?: string; type?: ScheduleSlot["type"]; startTime: string; endTime: string; taskIds?: string[]; courseId?: string; bucket?: ScheduleSlot["bucket"]; objective?: ObjectiveInput; note?: string };
+type BlockInput = { title?: string; type?: ScheduleSlot["type"]; startTime: string; endTime: string; taskIds?: string[]; courseId?: string; bucket?: ScheduleSlot["bucket"]; objective?: ObjectiveInput; note?: string; noFocus?: boolean };
 
 /**
  * One new block from Claude's input, checked: it ends after it starts, isn't in the past, fits the
@@ -328,7 +334,8 @@ async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, 
   const courseId = input.courseId ?? resolved?.courseId ?? base?.courseId;
   const refused = await workRefusal(ctx, { courseId: input.courseId ?? resolved?.courseId, bucket: input.bucket, taskIds: input.taskIds });
   if (refused) return refused;
-  const tooLong = await boundsRefusal(ctx, { type, startTime: input.startTime, endTime: input.endTime, title });
+  const noFocus = input.noFocus ?? Boolean(base?.noFocus);
+  const tooLong = await boundsRefusal(ctx, { type, ...(noFocus ? { noFocus: true as const } : {}), startTime: input.startTime, endTime: input.endTime, title });
   if (tooLong) return tooLong;
   const slot = createSlot({
     ...(base ?? {}),
@@ -344,6 +351,9 @@ async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, 
     objectiveRef: resolved?.objectiveRef ?? base?.objectiveRef,
     chunk: base?.chunk
   });
+  // Stored as true or absent (Firestore rejects undefined; `false` would be a second way to say "default").
+  if (noFocus) slot.noFocus = true;
+  else delete slot.noFocus;
   // plannedMinutes feeds the day score and the resume timer: a block is planned at its own length.
   slot.plannedMinutes = slotDuration(slot);
   // A placed objective sitting is kept at its time when a replan in the app releases it ("Keep my moves").
@@ -722,7 +732,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Change what a block is for",
       description:
-        "Changes a block's title, type, note, tasks, course/bucket or objective without moving it (pass objective: null to unlink it). Use it to link an existing reading block to a paper pass so its focus time counts toward that paper. Same refusals as move_block: never the locked or fixed layer, never a block that has started, finished or has focus time.",
+        "Changes a block's title, type, note, tasks, course/bucket, objective or noFocus (false puts it back in Workload and the timer) without moving it (pass objective: null to unlink it). Use it to link an existing reading block to a paper pass so its focus time counts toward that paper. Same refusals as move_block: never the locked or fixed layer, never a block that has started, finished or has focus time.",
       inputSchema: z.object({
         date: dateKey,
         slotId: z.string(),
@@ -767,7 +777,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         updated.tentative = tentative === undefined ? slot.tentative : tentative || undefined;
         if (attendees || agenda || actionItems) updated.meeting = { ...slot.meeting, ...(attendees ? { attendees } : {}), ...(agenda ? { agenda } : {}), ...(actionItems ? { actionItems } : {}) };
         if (!objective && objective !== null) updated.placedByUser = slot.placedByUser;
-        const keys = ["title", "type", "note", "assignedTaskIds", "courseId", "bucket", "objectiveRef", "tentative", "meeting"];
+        const keys = ["title", "type", "note", "assignedTaskIds", "courseId", "bucket", "objectiveRef", "tentative", "noFocus", "meeting"];
         return {
           date,
           day,

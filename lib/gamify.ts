@@ -14,14 +14,15 @@ import type { LoadIndexBand, LoadIndexSnapshot, PomodoroSession, ScheduleSlot } 
  *
  * Which block types count: only blocks that represent *work* the user chose to do. A meal, a
  * commute, sleep, a break, and a free block are not achievements and their non-completion is not a
- * failure, so they're excluded from both the numerator and the denominator. A class block is
+ * failure, so they're excluded from both the numerator and the denominator. So is any block marked
+ * `noFocus` (a haircut booked as admin): not cognitive work that produces output. A class block is
  * excluded too — attendance is already tracked by `ClassLog`/`classMinutesForWeek`, and folding it
  * in here would make a day of lectures score high without any focused work happening.
  */
 const SCORED_SLOT_TYPES = new Set<ScheduleSlot["type"]>(["deep_work", "reading", "admin"]);
 
-export function isScoredSitting(slot: Pick<ScheduleSlot, "type">): boolean {
-  return SCORED_SLOT_TYPES.has(slot.type);
+export function isScoredSitting(slot: Pick<ScheduleSlot, "type" | "noFocus">): boolean {
+  return SCORED_SLOT_TYPES.has(slot.type) && !slot.noFocus;
 }
 
 /** plan/16 §5.6 — the consistency term's contribution, by band. "On track" and "ahead" are the
@@ -63,7 +64,7 @@ export interface DayScore {
  * rather than half-wired.
  */
 export function computeDayScore(input: {
-  slots: Pick<ScheduleSlot, "id" | "type" | "startTime" | "endTime" | "plannedMinutes" | "rescheduledTo">[];
+  slots: Pick<ScheduleSlot, "id" | "type" | "noFocus" | "startTime" | "endTime" | "plannedMinutes" | "rescheduledTo">[];
   sessions: Pick<PomodoroSession, "slotId" | "mode" | "minutes">[];
   loadIndex?: Pick<LoadIndexSnapshot, "value">;
   isDayOff?: boolean;
@@ -139,7 +140,7 @@ export interface DayReadout extends DayScore {
 }
 
 export function computeDayReadout(input: {
-  slots: Pick<ScheduleSlot, "id" | "type" | "startTime" | "endTime" | "plannedMinutes" | "rescheduledTo">[];
+  slots: Pick<ScheduleSlot, "id" | "type" | "noFocus" | "startTime" | "endTime" | "plannedMinutes" | "rescheduledTo">[];
   sessions: Pick<PomodoroSession, "slotId" | "mode" | "minutes">[];
   loadIndex?: Pick<LoadIndexSnapshot, "value">;
   isDayOff?: boolean;

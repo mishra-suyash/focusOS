@@ -328,6 +328,12 @@ export interface ScheduleSlot {
    *  so a shortened sitting is scored against what fits. The week planner measures real duration
    *  (`plannedMinutesThisWeek`), not this. Absent = fall back to the block's own duration. */
   plannedMinutes?: number;
+  /** This block needs no focus: a haircut, an errand, a dentist. Work that produces output and is
+   *  cognitive is the default (absent); `true` takes the block out of the focus machinery: no focus
+   *  timer is started from it, it is not a scored sitting (so Workload, catch-up hours, the day score,
+   *  the wrap-up and the on-track streak ignore it), and the sitting bounds don't apply to it. Stored
+   *  as `true` or absent, never `false` (`withFocus`, lib/schedule.ts). */
+  noFocus?: true;
   /** A soft block: time that is held but not yet certain (a meeting "probably afternoon, TBC"). It
    *  never blocks anything else: overlaps with it are allowed (`validateSlots`), planning and free-time
    *  counts ignore it (`placeInWindow`, `coveredMinutesInWindow`), and the editor lets blocks land on
@@ -371,6 +377,8 @@ export interface RoutineBlock {
   label: string;
   type: ScheduleSlotType;
   startTime: string;
+  /** Blocks materialized from this routine need no focus (`ScheduleSlot.noFocus`): a daily haircut-style errand. */
+  noFocus?: true;
   /** May be <= `startTime`, meaning this block crosses midnight (e.g. Sleep 23:00→07:00) — see `routineSlotsForDate`'s own doc comment for how that materializes. */
   endTime: string;
   enabled: boolean;
@@ -1142,6 +1150,16 @@ export interface UserSettings {
   /** The day (yyyy-MM-dd) catch-up hours were last cleared on: shortfall from that day and earlier no
    *  longer counts (`daysSinceCatchUpClear`). Absent = never cleared. Day records are kept as they are. */
   catchUpClearedOn?: string;
+  /** Starting a reading sitting opens the reader (or the paper's page) straight away. Absent/false =
+   *  it stays where you are and offers "Open reader" in a toast (`useReadingSitting`). */
+  autoOpenReader?: boolean;
+  /** The cross on the dashboard's "Hard deadlines with no time blocked" banner and on "Up next" hides
+   *  that card until this ISO instant (six hours on). Synced with the account so every tab, the
+   *  floating widget and every device agree. Expired values are ignored, never cleaned up. */
+  hiddenUntil?: { deadlines?: string; upNext?: string };
+  /** The Workload value a day must reach to count toward the on-track streak (0.8, 0.9 or 1.0).
+   *  Absent = 0.9, what the streak always used. See `computeOnTrackStreak` (lib/streak.ts). */
+  streakThreshold?: number;
   /** A soft cap on sittings in one day (default 7, `DEFAULT_MAX_SITTINGS_PER_DAY`). Going over it is
    *  allowed but warned about: in Claude's week view and block writes, and by the lead-up planner. */
   maxSittingsPerDay?: number;

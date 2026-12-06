@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { InfoHint } from "@/components/info-hint";
 import { loadIndexBandLabels, loadIndexBandStyles } from "@/lib/loadindex";
+import { describeStreakSlips, type StreakResult } from "@/lib/streak";
 import { paceBandLabels, type WorkloadPace } from "@/lib/workload-pace";
 import type { LoadIndexSnapshot } from "@/types";
 
@@ -11,6 +12,7 @@ export function LoadIndexWidget({
   pace,
   debtHours,
   streak,
+  streakThreshold,
   dayOff,
   catchUpClearedOn,
   onClearCatchUp
@@ -21,8 +23,10 @@ export function LoadIndexWidget({
   pace?: WorkloadPace;
   /** 14-day rolling shortfall in hours (lib/loadindex.ts's computeDebtHours) — omitted callers just don't show the row. */
   debtHours?: number;
-  /** Consecutive days at LI >= 0.9 (replaces the old pomodoro streak — plan §10.2). */
-  streak?: number;
+  /** The on-track streak (lib/streak.ts): days that reached the threshold, skipping days off, with a few slips forgiven. */
+  streak?: StreakResult;
+  /** The Workload value a day needs to count (Settings → Streak), for the label. */
+  streakThreshold?: number;
   /** plan/15 §5.5 — today is marked off. `snapshot.requiredMinutes` is already 0 (buildLoadIndexSnapshot),
    *  but this card's usual "Xm done of Ym required" line floors the denominator to 30 for a normal
    *  light day, which would misleadingly print "0m done of 30m required" for a day nobody intended
@@ -88,9 +92,16 @@ export function LoadIndexWidget({
       {debtHours !== undefined || streak !== undefined ? (
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-ink-100 pt-2 text-xs text-ink-500 dark:border-ink-800">
           {streak !== undefined ? (
-            <span className="inline-flex items-center gap-1">
-              {streak}-day on-track streak
+            <span className="inline-flex flex-wrap items-center gap-1">
+              {streak.days}-day on-track streak{streakThreshold ? ` (≥ ${streakThreshold.toFixed(1)})` : ""}
               <InfoHint term="onTrackStreak" />
+              {streak.forgiven > 0 ? (
+                <span className="rounded bg-amberline/15 px-1.5 py-0.5 font-medium text-amber-700 dark:text-amber-300" title="A long streak survives an isolated bad day. It adds nothing to the count, and two in a row end the streak.">
+                  {describeStreakSlips(streak)}
+                </span>
+              ) : streak.slipsBanked > 0 ? (
+                <span className="text-ink-400">· 1 slip in reserve</span>
+              ) : null}
             </span>
           ) : null}
           {debtHours !== undefined ? (

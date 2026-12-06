@@ -1,7 +1,7 @@
 "use client";
 
 import { format } from "date-fns";
-import { ArrowRight, Droplets, FastForward, Pause, Play, SkipForward } from "lucide-react";
+import { ArrowRight, Droplets, FastForward, Pause, Play, SkipForward, X } from "lucide-react";
 import { useEffect } from "react";
 import { SoundscapeToggle } from "@/components/soundscape-mixer";
 import { useFocusSession } from "@/components/focus-session-provider";
@@ -12,6 +12,7 @@ import { useDayReadout } from "@/hooks/use-day-readout";
 import { useFeatures } from "@/hooks/use-features";
 import { useLiveWorkload } from "@/hooks/use-live-load-index";
 import { useNextAction } from "@/hooks/use-next-action";
+import { useSnooze } from "@/hooks/use-snooze";
 import { useTimerPrimary } from "@/hooks/use-timer-primary";
 import { useUserSettings } from "@/hooks/use-user-settings";
 import { todayKey } from "@/lib/dates";
@@ -43,6 +44,8 @@ export function FloatingWidgetContent({ pipWindow }: { pipWindow: Window }) {
   // Play here is the dashboard timer's own primary button — the same hook — so on an active block it
   // starts that block's sitting exactly as "Start focus" does, and otherwise pauses/resumes in place.
   const primary = useTimerPrimary(active, startSitting);
+  // The cross on the dashboard's Up next hides this card too: one snooze, both surfaces.
+  const upNextSnooze = useSnooze("upNext");
 
   // The widget is used while the app's tab is hidden, and Chrome throttles a hidden tab's timers
   // (down to once a minute after a few minutes). This window is visible, so its own interval keeps
@@ -115,9 +118,14 @@ export function FloatingWidgetContent({ pipWindow }: { pipWindow: Window }) {
         </section>
       ) : null}
 
-      {items.has("nextAction") && nextAction ? (
+      {items.has("nextAction") && nextAction && !upNextSnooze.hidden ? (
         <section className="card p-3 text-sm">
-          <p className="label">Next</p>
+          <div className="flex items-start justify-between gap-2">
+            <p className="label">Next</p>
+            <button className="-mr-1 -mt-0.5 text-ink-400 hover:text-ink-700 dark:hover:text-ink-200" aria-label="Hide Next for 6 hours" title="Hide for 6 hours" onClick={upNextSnooze.hide}>
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
           <p className="mt-0.5 truncate font-medium">{nextAction.title}</p>
           <p className="truncate text-[11px] text-ink-500 dark:text-ink-400">{nextAction.why}</p>
           {/* A break doesn't block this (starting focus ends it); a focus session in progress does. */}

@@ -230,6 +230,7 @@ export function registerRoutineTools(server: McpServer, ctx: ToolContext) {
         endTime: clock.optional(),
         daysOfWeek: days.nullable().optional().describe("null = every day."),
         enabled: z.boolean().optional(),
+        noFocus: z.boolean().optional().describe("true for an errand-like anchor (a daily walk, a haircut slot): no focus timer starts from it. Default: unchanged."),
         remove: z.boolean().optional(),
         idempotencyKey
       }),
@@ -255,6 +256,7 @@ export function registerRoutineTools(server: McpServer, ctx: ToolContext) {
             startTime: input.startTime ?? base.startTime ?? "",
             endTime: input.endTime ?? base.endTime ?? "",
             enabled: input.enabled ?? base.enabled ?? true,
+            ...((input.noFocus ?? base.noFocus) ? { noFocus: true as const } : {}),
             ...(input.daysOfWeek === null ? {} : input.daysOfWeek ? { daysOfWeek: [...new Set(input.daysOfWeek)].sort() } : base.daysOfWeek ? { daysOfWeek: base.daysOfWeek } : {})
           };
           if (!block.label || !block.startTime || !block.endTime) return fail("A new routine block needs label, startTime and endTime.");

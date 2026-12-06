@@ -21,7 +21,7 @@ import {
   getActiveSlot,
   getNextSlot,
   minutesFromTime,
-  REST_SLOT_TYPES,
+  isRestLikeSlot,
   slotProgressPercent,
   slotTypeLabels,
   slotTypeStyles,
@@ -121,7 +121,7 @@ export function NowCard({
       );
     }
     // Sleep, meals and breaks are not sittings: "Start focus" there armed a session logged against them.
-    if (REST_SLOT_TYPES.has(active.type)) return null;
+    if (isRestLikeSlot(active)) return null;
     // A break is not focus — starting a sitting simply ends it. Only a focus session in progress
     // (running *or* paused) blocks, because starting another would replace it.
     if (focusInProgress) {
@@ -213,7 +213,7 @@ export function NowCard({
           {earlyStart.offer?.current?.slot.id === active.id ? (
             <div className="mt-3 rounded-md border border-ink-200 p-3 dark:border-ink-800">
               <p className="mb-2 text-xs text-ink-600 dark:text-ink-300">
-                {REST_SLOT_TYPES.has(active.type) ? "Cut this short? " : "Finished early? "}
+                {isRestLikeSlot(active) ? "Cut this short? " : "Finished early? "}
                 {earlyStartLead(earlyStart.offer)}
               </p>
               <EarlyStartChoices offer={earlyStart.offer} busy={earlyStart.busy} onStart={(variant) => void earlyStart.start(variant)} maxChunkMinutes={earlyStart.maxChunkMinutes} />
