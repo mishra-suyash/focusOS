@@ -1,5 +1,6 @@
 "use client";
 
+import { degreeCourseIds } from "@/lib/terms";
 import { orderBy } from "firebase/firestore";
 import { useMemo } from "react";
 import { useCurrentMinute } from "@/hooks/use-current-minute";
@@ -37,7 +38,7 @@ export function useLiveLoadIndex(todayKey: string) {
   const metrics = todayMetrics(tasks, sessions);
 
   return buildLoadIndexSnapshot({
-    planned: plannedWorkOf(dailySchedule?.slots ?? [], papers),
+    planned: plannedWorkOf(dailySchedule?.slots ?? [], papers, degreeCourseIds(courses, terms)),
     revisionDueCount: dueCount,
     revisionsCompletedCount: reviewedTodayCount,
     checkpoints: allCheckpoints,

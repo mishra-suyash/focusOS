@@ -5,7 +5,7 @@ import { InfoHint } from "@/components/info-hint";
 import { MoreOptions } from "@/components/more-options";
 import { addDaysToKey, todayKey } from "@/lib/dates";
 import { categories, categoryLabels, priorities, taskBuckets, taskBucketLabels } from "@/lib/options";
-import type { Category, Course, NewTask, Priority, TaskBucket } from "@/types";
+import type { Category, Course, LifeArea, NewTask, Priority, TaskBucket } from "@/types";
 
 const DEFAULT_EXTERNAL_LEAD_DAYS = [7, 2, 0];
 
@@ -23,6 +23,7 @@ export function TaskForm({
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<Category>("research");
   const [priority, setPriority] = useState<Priority>("medium");
+  const [area, setArea] = useState<LifeArea | "">("");
   const [dueDate, setDueDate] = useState("");
   const [description, setDescription] = useState("");
   const [estimatedPomodoros, setEstimatedPomodoros] = useState(1);
@@ -45,6 +46,7 @@ export function TaskForm({
       status: "todo",
       priority,
       category,
+      area: area || undefined,
       dueDate: dueDate || undefined,
       estimatedPomodoros,
       kind: external ? "external" : undefined,
@@ -93,6 +95,12 @@ export function TaskForm({
             <select className="input" value={priority} onChange={(e) => setPriority(e.target.value as Priority)}>
               {priorities.map((item) => (
                 <option key={item}>{item}</option>
+              ))}
+            </select>
+            <select className="input" value={area} onChange={(e) => setArea(e.target.value as LifeArea | "")} aria-label="Area">
+              <option value="">No area</option>
+              {(["research", "academics", "fitness", "degree", "personal", "admin"] as LifeArea[]).map((item) => (
+                <option key={item} value={item}>{item}</option>
               ))}
             </select>
             <label className="flex items-center gap-2 text-xs text-ink-500 dark:text-ink-400">

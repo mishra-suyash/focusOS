@@ -32,6 +32,7 @@ const idempotencyKey = z.string().max(200).optional().describe("Optional. Repeat
 const priority = z.enum(["low", "medium", "high"]);
 const category = z.enum(["research", "coding", "reading", "writing", "admin", "personal"]);
 const bucket = z.enum(["goal", "assignment", "backlog", "revision"]);
+const lifeArea = z.enum(["research", "academics", "fitness", "degree", "personal", "admin"]).describe("Which part of life: research, academics, fitness, degree, personal or admin. A degree or admin task shows in Coach → Degree & admin; area degree puts its sittings under track degree.");
 const fixedTime = z.object({ startTime: clock, endTime: clock, location: z.string().max(200).optional() });
 
 /** A course new work may point at: it exists, the Courses module is on, and it is active today (a dropped or finished course's work is never proposed). */
@@ -88,6 +89,7 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
         fixedTime: fixedTime.optional(),
         expiresOn: dateKey.optional(),
         doneWhen: z.string().max(500).optional(),
+        area: lifeArea.optional(),
         as: actorInput,
         idempotencyKey
       }),
@@ -124,6 +126,7 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
           fixedTime: input.fixedTime,
           expiresOn: input.expiresOn,
           doneWhen: input.doneWhen?.trim() || undefined,
+          area: input.area,
           source: input.as === "butler" ? "butler" : undefined
         };
         const id = await writes.createTask(ctx.uid, task);
@@ -160,6 +163,7 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
         fixedTime: fixedTime.nullable().optional(),
         expiresOn: dateKey.nullable().optional(),
         doneWhen: z.string().max(500).nullable().optional(),
+        area: lifeArea.nullable().optional(),
         as: actorInput,
         idempotencyKey
       }),
@@ -175,7 +179,7 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
         if (status && task.status === "done") return fail("That task is done; use reopen_task to reopen it.");
         const { set, cleared } = setsAndClears(
           { ...input, ...(estimatedSessions !== undefined ? { estimatedPomodoros: estimatedSessions } : {}) },
-          ["description", "dueDate", "estimatedPomodoros", "courseId", "bucket", "kind", "reminderLeadDays", "maxChunkMinutes", "splittable", "fixedTime", "expiresOn", "doneWhen"]
+          ["description", "dueDate", "estimatedPomodoros", "courseId", "bucket", "kind", "reminderLeadDays", "maxChunkMinutes", "splittable", "fixedTime", "expiresOn", "doneWhen", "area"]
         );
         const patch: Partial<Task> = { ...(set as Partial<Task>), ...(status ? computeStatusPatch(task, status) : {}) };
         // `weeklyTargetDay: undefined` is the shared clear-field rule (lib/patches.ts), the app's own way to clear it.
@@ -658,13 +662,21 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
         milestones: z.array(z.object({ title: z.string().min(1).max(300), dueAt: dateKey.optional() })).max(30).optional(),
         linkedCourseIds: z.array(z.string()).max(20).optional(),
         reviewCadence: z.enum(["weekly", "monthly"]).optional(),
+        area: lifeArea.optional(),
+        kind: z.enum(["long", "short"]).optional(),
+        parentGoalId: z.string().optional(),
+        targetDate: dateKey.optional(),
+        doneWhen: z.string().max(500).optional().describe("What finished looks like, in one line."),
+        as: actorInput,
         idempotencyKey
       }),
       annotations: WRITE,
       scopeChallenge: needsWrite
     },
-    async ({ idempotencyKey: key, ...input }) =>
+    async ({ idempotencyKey: key, as: actor, ...input }) =>
       runWrite(ctx, "create_goal", key, async () => {
+        const never = butlerNever(actor, "create a goal directly: propose one with propose_goal and the person accepts it");
+        if (never) return fail(never);
         const blocked = await requireModule(ctx, "goals", "Goals");
         if (blocked) return blocked;
         const horizon = input.horizon ?? "term";
@@ -682,11 +694,66 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
           linked: { courseIds: input.linkedCourseIds ?? [], paperIds: [], taskIds: [], goalIds: [] },
           targetHoursPerWeek: input.targetHoursPerWeek,
           status: "active" as const,
-          reviewCadence: input.reviewCadence ?? "weekly"
+          reviewCadence: input.reviewCadence ?? "weekly",
+          area: input.area,
+          kind: input.kind,
+          parentGoalId: input.parentGoalId,
+          targetDate: input.targetDate,
+          doneWhen: input.doneWhen?.trim() || undefined
         };
         const id = await writes.createGoal(ctx.uid, goal);
         return { result: { created: compact({ id, ...goal }) }, changes: [{ targetType: "goal", targetId: id, title: goal.title, before: null, after: compact({ ...goal }) }] };
       })
+  );
+
+  server.registerTool(
+    "propose_goal",
+    {
+      title: "Propose a goal",
+      description:
+        "Butler's way to suggest a goal (replaces goals.md): saved with status `proposed`, which counts for nothing — not Workload, not the planner, no blocks — until the person accepts it (update_goal status active) or lets it go (dropped). Same fields as create_goal. Pass as: \"butler\".",
+      inputSchema: z.object({
+        title: z.string().min(1).max(300),
+        horizon: z.enum(["week", "term", "break", "year", "phd"]).optional(),
+        definitionOfDone: z.string().min(1).max(2000),
+        why: z.string().max(2000).optional(),
+        targetHoursPerWeek: z.number().min(0).max(80).optional(),
+        milestones: z.array(z.object({ title: z.string().min(1).max(300), dueAt: dateKey.optional() })).max(30).optional(),
+        area: lifeArea.optional(),
+        kind: z.enum(["long", "short"]).optional(),
+        parentGoalId: z.string().optional(),
+        targetDate: dateKey.optional(),
+        doneWhen: z.string().max(500).optional(),
+        as: actorInput,
+        idempotencyKey
+      }),
+      annotations: WRITE,
+      scopeChallenge: needsWrite
+    },
+    async ({ idempotencyKey: key, as: actor, ...input }) =>
+      runWrite(ctx, "propose_goal", key, async () => {
+        const blocked = await requireModule(ctx, "goals", "Goals");
+        if (blocked) return blocked;
+        const goal = {
+          title: input.title.trim(),
+          horizon: input.horizon ?? "term",
+          why: input.why,
+          definitionOfDone: input.definitionOfDone,
+          milestones: (input.milestones ?? []).map((m) => compact({ id: crypto.randomUUID(), title: m.title, dueAt: m.dueAt, done: false }) as GoalMilestone),
+          linked: { courseIds: [], paperIds: [], taskIds: [], goalIds: [] },
+          targetHoursPerWeek: input.targetHoursPerWeek,
+          status: "proposed" as const,
+          reviewCadence: "weekly" as const,
+          area: input.area,
+          kind: input.kind,
+          parentGoalId: input.parentGoalId,
+          targetDate: input.targetDate,
+          doneWhen: input.doneWhen?.trim() || undefined,
+          source: (actor === "butler" ? "butler" : "user") as "butler" | "user"
+        };
+        const id = await writes.createGoal(ctx.uid, goal);
+        return { result: { proposed: compact({ id, ...goal }), note: "Saved as a proposal: it counts for nothing until the person accepts it." }, changes: [{ targetType: "goal", targetId: id, title: goal.title, before: null, after: compact({ status: "proposed", area: goal.area }) }] };
+      }, actor)
   );
 
   server.registerTool(
@@ -701,22 +768,30 @@ export function registerWriteTools(server: McpServer, ctx: ToolContext) {
         definitionOfDone: z.string().min(1).max(2000).optional(),
         why: z.string().max(2000).nullable().optional(),
         targetHoursPerWeek: z.number().min(0).max(80).nullable().optional(),
-        status: z.enum(["active", "paused", "achieved", "dropped"]).optional(),
+        status: z.enum(["active", "paused", "achieved", "dropped"]).optional().describe("Setting a proposed goal to active accepts it; dropped declines it."),
         linkedCourseIds: z.array(z.string()).max(20).optional(),
         reviewCadence: z.enum(["weekly", "monthly"]).optional(),
+        area: lifeArea.nullable().optional(),
+        kind: z.enum(["long", "short"]).nullable().optional(),
+        parentGoalId: z.string().nullable().optional(),
+        targetDate: dateKey.nullable().optional(),
+        doneWhen: z.string().max(500).nullable().optional(),
         markReviewed: z.boolean().optional(),
+        as: actorInput,
         idempotencyKey
       }),
       annotations: WRITE,
       scopeChallenge: needsWrite
     },
-    async ({ id, idempotencyKey: key, linkedCourseIds, markReviewed, ...input }) =>
+    async ({ id, idempotencyKey: key, linkedCourseIds, markReviewed, as: actor, ...input }) =>
       runWrite(ctx, "update_goal", key, async () => {
+        const never = butlerNever(actor, "edit a goal directly: the person edits or accepts goals");
+        if (never) return fail(never);
         const blocked = await requireModule(ctx, "goals", "Goals");
         if (blocked) return blocked;
         const goal = await ctx.get<Goal>("goals", id);
         if (!goal) return fail(`No goal with id ${id}.`);
-        const { set, cleared } = setsAndClears(input, ["why", "targetHoursPerWeek"]);
+        const { set, cleared } = setsAndClears(input, ["why", "targetHoursPerWeek", "area", "kind", "parentGoalId", "targetDate", "doneWhen"]);
         if (linkedCourseIds) {
           for (const courseId of linkedCourseIds.filter((c) => !goal.linked?.courseIds?.includes(c))) {
             const course = await activeCourse(ctx, courseId);

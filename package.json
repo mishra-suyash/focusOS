@@ -37,7 +37,8 @@
     "verify:planning-feedback": "tsx scripts/verify-planning-feedback.ts",
     "verify:suggestions-followup": "tsx scripts/verify-suggestions-followup.ts",
     "verify:butler": "tsx scripts/verify-butler.ts",
-    "verify:coach": "tsx scripts/verify-coach.ts"
+    "verify:coach": "tsx scripts/verify-coach.ts",
+    "verify:coach-mcp": "tsx --env-file=.env.local --tsconfig tsconfig.json scripts/verify-coach-mcp.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.124.0",

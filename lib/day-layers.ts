@@ -12,7 +12,7 @@ import { mergeMissingLockedSlots, minutesFromTime, sortedSlots } from "@/lib/sch
 import { isBreakMode } from "@/lib/terms";
 import { rangeOverlapsSlots } from "@/lib/timeline";
 import { weeklyPlanningSlotForDate } from "@/lib/weekplan";
-import type { Course, RecurringTaskTemplate, ScheduleSlot, Term, UserSettings } from "@/types";
+import type { Course, RecurringTaskTemplate, ScheduleSlot, Term, TrainingPlan, UserSettings } from "@/types";
 
 export interface DayLayerSources {
   terms: Term[];
@@ -21,15 +21,17 @@ export interface DayLayerSources {
   settings: Pick<UserSettings, "routineBlocks" | "weeklyPlanning">;
   /** The courses module is on (classes only appear on the day when it is). */
   coursesEnabled: boolean;
+  /** OpenGym's weekday plan (plan/23 §6): gym blocks take the planned routine. Optional: absent = plain gym blocks. */
+  trainingPlan?: Pick<TrainingPlan, "days"> | null;
 }
 
 /** `/plan/week`'s `daySlotsWithFixed`, with `/plan/day`'s course-module gate and routine yield. */
-export function openedDaySlots(date: string, saved: ScheduleSlot[], { terms, courses, templates, settings, coursesEnabled }: DayLayerSources): ScheduleSlot[] {
+export function openedDaySlots(date: string, saved: ScheduleSlot[], { terms, courses, templates, settings, coursesEnabled, trainingPlan }: DayLayerSources): ScheduleSlot[] {
   const classSlots = isBreakMode(terms, date) || !coursesEnabled ? [] : courseSlotsForDate(courses, date);
   const commitments = commitmentSlotsForDate(templates, date, saved);
   // Routine yields to every commitment on this date, including one already saved onto it.
   const yieldTo = [...classSlots, ...commitmentSlotsForDate(templates, date)];
-  const routine = routineSlotsForDate(settings.routineBlocks ?? DEFAULT_ROUTINE_BLOCKS, date).filter(
+  const routine = routineSlotsForDate(settings.routineBlocks ?? DEFAULT_ROUTINE_BLOCKS, date, trainingPlan).filter(
     (slot) => !rangeOverlapsSlots(minutesFromTime(slot.startTime), minutesFromTime(slot.endTime), yieldTo)
   );
   const base = saved.length > 0 ? mergeMissingLockedSlots(withCommitments(saved, commitments), [...classSlots, ...routine]) : [...classSlots, ...commitments, ...routine];

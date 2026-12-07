@@ -274,6 +274,9 @@ export function createSlot(partial: Partial<ScheduleSlot> = {}): ScheduleSlot {
     // plan/23 §1.1 — likewise: a rebuild that drops the track turns a degree block back into PhD work.
     ...(partial.track ? { track: partial.track, trackSource: partial.trackSource ?? ("user" as const) } : {}),
     meeting: partial.meeting,
+    // plan/23 §6/§10 — a matched workout and a stated miss reason are part of the block, not of one write path.
+    ...(partial.workoutId ? { workoutId: partial.workoutId } : {}),
+    ...(partial.missReason ? { missReason: partial.missReason } : {}),
     // plan/21 F3/F8 — who placed it and the wrap-up's answer, which must survive a rebuild the same way.
     source: partial.source,
     selfReport: partial.selfReport

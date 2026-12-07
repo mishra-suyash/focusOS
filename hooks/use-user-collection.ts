@@ -7,14 +7,16 @@ import { subscribeCollection } from "@/lib/firestore";
 
 export function useUserCollection<T extends { id: string }>(
   name: string,
-  constraints: QueryConstraint[] = [orderBy("createdAt", "desc")]
+  constraints: QueryConstraint[] = [orderBy("createdAt", "desc")],
+  /** False subscribes to nothing (a module that is off must cost no reads). */
+  enabled = true
 ) {
   const { user } = useAuth();
   const [items, setItems] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || !enabled) {
       setItems([]);
       setLoading(false);
       return;
@@ -30,7 +32,7 @@ export function useUserCollection<T extends { id: string }>(
       constraints
     );
     return unsubscribe;
-  }, [constraints, name, user]);
+  }, [constraints, name, user, enabled]);
 
   return { items, loading };
 }

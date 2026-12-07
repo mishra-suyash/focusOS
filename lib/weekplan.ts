@@ -741,7 +741,8 @@ export function milestoneMinuteShares(goalMinutes: number, count: number, minChu
  * task sitting with no chunk is ambiguous between the planner and "Schedule it", so it counts as yours.
  */
 export function isPlannerMade(slot: Pick<ScheduleSlot, "objectiveRef" | "chunk" | "courseId" | "bucket" | "assignedTaskIds">, weekStart: string): boolean {
-  if (slot.objectiveRef) return true;
+  // plan/23 §1.2 — the weekly planner never proposes these; a block with one is the person's (or Butler's, accepted), so a replan leaves it alone.
+  if (slot.objectiveRef) return !["meeting", "feedback", "codebase", "workout", "lifeTask"].includes(slot.objectiveRef.kind);
   if (slot.chunk?.groupId.endsWith(`:${weekStart}`)) return true;
   return Boolean(slot.courseId && slot.bucket && !slot.assignedTaskIds?.length);
 }

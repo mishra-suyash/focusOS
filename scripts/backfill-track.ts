@@ -17,8 +17,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { adminAuth } from "../lib/firebase-admin";
 import { userCol } from "../lib/admin-writes";
-import { backfillRuleFor, backfillTrackFor } from "../lib/track";
-import type { DailySchedule, PomodoroSession, ScheduleSlot } from "../types";
+import { backfillRuleFor, backfillTrackFor, trackContextOf } from "../lib/track";
+import type { Course, DailySchedule, PomodoroSession, ScheduleSlot, Term } from "../types";
 
 const args = Object.fromEntries(process.argv.slice(2).map((arg) => { const [key, value] = arg.replace(/^--/, "").split("="); return [key, value ?? true]; }));
 const write = Boolean(args.write);
@@ -30,6 +30,10 @@ async function main() {
   const uid = uidArg ?? (await adminAuth().getUserByEmail(email!)).uid;
   console.log(`${write ? "WRITE" : "DRY RUN"} for uid ${uid}${email ? ` (${email})` : ""}\n`);
 
+  // A course in a degree term is degree work: the rule needs the person's courses and terms.
+  const [courseSnap, termSnap] = await Promise.all([userCol(uid, "courses").get(), userCol(uid, "terms").get()]);
+  const context = trackContextOf({ courses: courseSnap.docs.map((d) => ({ ...(d.data() as Course), id: d.id })), terms: termSnap.docs.map((d) => ({ ...(d.data() as Term), id: d.id })) });
+
   // ---- sessions ----
   const sessionSnap = await userCol(uid, "pomodoroSessions").get();
   const counts: Record<string, number> = {};
@@ -40,9 +44,9 @@ async function main() {
     const session = doc.data() as PomodoroSession;
     if (session.mode !== "work") { skipped.notWork += 1; continue; }
     if (session.track || session.trackSource === "user") { skipped.alreadyTracked += 1; continue; }
-    const patch = backfillTrackFor(session);
+    const patch = backfillTrackFor(session, context);
     if (!patch) { skipped.none += 1; continue; }
-    const rule = backfillRuleFor(session);
+    const rule = backfillRuleFor(session, context);
     counts[rule] = (counts[rule] ?? 0) + 1;
     minutesByRule[rule] = (minutesByRule[rule] ?? 0) + session.minutes;
     sessionChanges.push({ id: doc.id, before: { track: session.track ?? null, trackSource: session.trackSource ?? null }, after: patch, label: session.label, minutes: session.minutes });

@@ -49,11 +49,14 @@ import { createSlot, currentMinute, minutesToTime, sortedSlots } from "@/lib/sch
 import { describeObjective } from "@/lib/objectives";
 import { createTaskBlock, nearestFreeGap, slotTypeForCategory, taskChunkPlan } from "@/lib/timeline";
 import { sittingRemainingMinutes } from "@/lib/tracking";
-import { isBreakMode } from "@/lib/terms";
+import { isBreakMode, degreeCourseIds } from "@/lib/terms";
 import type { Course, DailySchedule, Day, Goal, Paper, PomodoroSession, ScheduleSlotType, Task, Term } from "@/types";
 import { isOpenTask } from "@/lib/tasks";
 import { BlockProposalsCard } from "@/components/block-proposals-card";
 import { DayBriefCard } from "@/components/day-brief-card";
+import { CheckinCard } from "@/components/checkin-card";
+import { GuideChip } from "@/components/guide/guide-chip";
+import { MeetingCaptureCard } from "@/components/guide/meeting-capture-card";
 
 export default function DashboardPage() {
   return (
@@ -106,7 +109,7 @@ function DashboardContent() {
   const [note, setNote] = useState(day?.scratchpad ?? "");
 
   const loadIndex = buildLoadIndexSnapshot({
-    planned: plannedWorkOf(dailySchedule?.slots ?? [], papers),
+    planned: plannedWorkOf(dailySchedule?.slots ?? [], papers, degreeCourseIds(courses, terms)),
     revisionDueCount: dueCount,
     revisionsCompletedCount: reviewedTodayCount,
     checkpoints: allCheckpoints,
@@ -289,6 +292,7 @@ function DashboardContent() {
         <div>
           <p className="label mb-1">{friendlyDate(today)}</p>
           <h1 className="text-2xl font-semibold tracking-tight text-ink-950 dark:text-ink-50">Today</h1>
+          <div className="mt-1"><GuideChip /></div>
         </div>
         <div className="flex gap-2">
           <button className="btn-secondary px-2" onClick={() => setCustomizeOpen(true)} aria-label="Customize dashboard">
@@ -318,6 +322,8 @@ function DashboardContent() {
           new date Butler wrote them for). */}
       <DayBriefCard brief={clockDayRecord?.dayBrief ?? day?.dayBrief} />
       <BlockProposalsCard dateKey={clockDay} daySaved={Boolean(clockSchedule)} />
+      <CheckinCard />
+      <MeetingCaptureCard />
       <DeadlineBanner deadlines={unplannedHardDeadlines({ tasks: plannableTasks(tasks, courses), schedules: dailySchedules, todayKey: today })} onSchedule={scheduleTaskToday} />
       {(() => {
         // Mid-week goal pace: a goal with weekly hours that nothing has been planned or logged toward.

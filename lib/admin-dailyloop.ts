@@ -1,4 +1,5 @@
 import { adminDb } from "@/lib/firebase-admin";
+import { degreeCourseIds } from "@/lib/terms";
 import { fetchInsightData } from "@/lib/admin-firestore";
 import { buildMorningBrief, buildProposedSlots, buildProposedTasks } from "@/lib/dailyloop";
 import { addDaysToKey, zonedDayKey, zonedMinute } from "@/lib/dates";
@@ -121,7 +122,7 @@ export async function loadIndexForDay(uid: string, dateKey: string, settings: Pa
   const { checkpoints, tasks, sessions, courses, goals, terms, papers } = data;
   const day = dayDoc.data() as Day | undefined;
   const snapshot = buildLoadIndexSnapshot({
-    planned: plannedWorkOf(schedule?.slots ?? [], papers),
+    planned: plannedWorkOf(schedule?.slots ?? [], papers, degreeCourseIds(courses, terms)),
     revisionDueCount: dueRevisionCount,
     revisionsCompletedCount,
     checkpoints,
@@ -198,7 +199,7 @@ export async function generateMorningBrief(uid: string): Promise<MorningBrief> {
   ]);
 
   const requiredMinutesTarget = computeRequiredMinutes({
-    planned: plannedWorkOf(schedule?.slots ?? [], papers),
+    planned: plannedWorkOf(schedule?.slots ?? [], papers, degreeCourseIds(courses, terms)),
     revisionDueCount: dueRevisionCount,
     revisionsCompletedCount: 0,
     checkpoints,

@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { CodeFindingPrompt, type PendingFinding } from "@/components/coach/code-finding-prompt";
 import { PomodoroSurveyModal } from "@/components/pomodoro-survey-modal";
 import { ReadingCheckIn } from "@/components/reading-check-in";
 import { useToast } from "@/components/toast-host";
@@ -14,9 +15,9 @@ import { fetchCollection, fetchDocData, incrementTaskCompletedPomodoros, savePom
 import { anyFocusOSWindowFocused, deliverCue, installFocusBeacon } from "@/lib/notify";
 import { installAudioUnlock } from "@/lib/sounds";
 import { DEFAULT_MAX_CHUNK_MINUTES } from "@/lib/timeline";
-import { resolveSlotTrack, trackFromLabel } from "@/lib/track";
+import { resolveSlotTrack, trackContextOf, trackFromLabel } from "@/lib/track";
 import { slotAutoStatus } from "@/lib/tracking";
-import type { Category, DailySchedule, PomodoroSession, TaskBucket, TimerMode, TimerPresetId } from "@/types";
+import type { Category, Course, DailySchedule, Goal, PomodoroSession, Task, TaskBucket, Term, TimerMode, TimerPresetId } from "@/types";
 
 const MODE_LABELS: Record<TimerMode, string> = {
   work: "Focus",
@@ -316,14 +317,23 @@ async function syncSlotAutoStatus(uid: string, slotId: string, dateKey: string):
  * for), else the label rule the backfill uses. Never blocks the save: a failed read just leaves the
  * session unclassified, which every figure counts as it did before tracks existed.
  */
-async function trackForNewSession(uid: string, record: Omit<PomodoroSession, "id">): Promise<Pick<PomodoroSession, "track" | "trackSource">> {
+async function trackForNewSession(uid: string, record: Omit<PomodoroSession, "id">): Promise<Pick<PomodoroSession, "track" | "trackSource" | "codebaseId" | "moduleId">> {
   try {
     if (record.slotId) {
       const schedule = await fetchDocData<DailySchedule>(uid, "dailySchedules", sessionSlotDayKey(record));
       const slot = schedule?.slots.find((item) => item.id === record.slotId);
       if (slot) {
-        const resolved = resolveSlotTrack(slot);
-        if (resolved.track) return { track: resolved.track, trackSource: resolved.trackSource ?? "rule" };
+        // What the default needs beyond the block itself: its course's term kind (a degree term makes it
+        // `degree`) and its first task (an admin task makes it `admin`, a lifeTask its area).
+        const course = slot.courseId ? await fetchDocData<Course>(uid, "courses", slot.courseId) : null;
+        const term = course?.termId ? await fetchDocData<Term>(uid, "terms", course.termId) : null;
+        const taskId = slot.objectiveRef?.kind === "lifeTask" ? slot.objectiveRef.id : slot.assignedTaskIds?.[0];
+        const task = taskId ? await fetchDocData<Task>(uid, "tasks", taskId) : null;
+        const goal = slot.objectiveRef?.kind === "goal" ? await fetchDocData<Goal>(uid, "goals", slot.objectiveRef.id) : null;
+        const resolved = resolveSlotTrack(slot, trackContextOf({ courses: course ? [course] : [], terms: term ? [term] : [], tasks: task ? [task] : [], goals: goal ? [goal] : [] }));
+        const code = slot.objectiveRef?.kind === "codebase" ? { codebaseId: slot.objectiveRef.id, ...(slot.objectiveRef.moduleId ? { moduleId: slot.objectiveRef.moduleId } : {}) } : {};
+        if (resolved.track) return { track: resolved.track, trackSource: resolved.trackSource ?? "rule", ...code };
+        if (Object.keys(code).length) return code;
       }
     }
   } catch (error) {
@@ -462,6 +472,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
   // Ticks only while running; every displayed number derives from `targetEndTime` against it.
   const [now, setNow] = useState(() => Date.now());
   const [pendingSurvey, setPendingSurvey] = useState<PendingSurvey | null>(null);
+  const [pendingFinding, setPendingFinding] = useState<PendingFinding | null>(null);
   const [earlyFinish, setEarlyFinish] = useState<EarlyFinish | null>(null);
   // L3 — flips true once the storage restore has run, so the persistence write never fires on the
   // pre-restore render and stomps a saved session with the provider's defaults.
@@ -810,7 +821,10 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     if (!user) return;
     if (!(await claimRun(runId))) return;
     if (survey) showSurvey({ docId: runId, at: Date.now(), label: record.label, paperId: record.paperId, passNo: record.passNo });
-    const saved = await persistSteps(user.uid, { ...record, ...(await trackForNewSession(user.uid, record)) }, runId, 0);
+    const stamped = await trackForNewSession(user.uid, record);
+    const saved = await persistSteps(user.uid, { ...record, ...stamped }, runId, 0);
+    // plan/23 §5 — a code-reading sitting asks for a one-line finding once it is logged (skippable).
+    if (saved && survey && stamped.codebaseId) setPendingFinding({ docId: runId, uid: user.uid, codebaseId: stamped.codebaseId, moduleId: stamped.moduleId, label: record.label });
     // Not for a session logged because another was started (`survey: false`): that person has moved on.
     if (saved && survey && record.slotId) raiseEarlyFinish({ slotId: record.slotId, dateKey: sessionSlotDayKey(record), at: Date.now() });
   }
@@ -988,6 +1002,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
           onSkip={() => void rate(pendingSurvey)}
         />
       ) : null}
+      {pendingFinding && !pendingSurvey ? <CodeFindingPrompt pending={pendingFinding} onDone={() => setPendingFinding(null)} /> : null}
     </FocusSessionContext.Provider>
   );
 }

@@ -45,11 +45,13 @@ function add(record: Record<string, number>, key: string, minutes: number) {
   record[key] = (record[key] ?? 0) + minutes;
 }
 
-export function plannedWorkOf(slots: ScheduleSlot[], papers: Pick<Paper, "id" | "goalId">[] = []): PlannedWork {
+export function plannedWorkOf(slots: ScheduleSlot[], papers: Pick<Paper, "id" | "goalId">[] = [], excludeCourseIds?: ReadonlySet<string>): PlannedWork {
   const goalOfPaper = new Map(papers.filter((paper) => paper.goalId).map((paper) => [paper.id, paper.goalId!]));
   const work: PlannedWork = { minutes: 0, revisionQueue: 0, byCheckpoint: {}, byCourseRevision: {}, byGoalCourse: {}, byGoal: {} };
   for (const slot of slots) {
     if (!isPlannedSitting(slot)) continue;
+    // plan/23 §7.2 — a degree course's sitting is not part of the PhD plan, even before anyone has tagged it.
+    if (slot.courseId && excludeCourseIds?.has(slot.courseId)) continue;
     const minutes = sittingPlannedMinutes(slot);
     work.minutes += minutes;
     const ref = slot.objectiveRef;

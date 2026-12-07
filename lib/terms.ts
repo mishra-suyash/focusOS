@@ -1,5 +1,5 @@
 import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
-import type { Term } from "@/types";
+import type { Course, Term } from "@/types";
 
 /**
  * The term whose date range contains `dateKey`, if any. Terms may overlap (a mid-sem break inside a
@@ -9,6 +9,8 @@ import type { Term } from "@/types";
 export function getActiveTerm(terms: Term[], dateKey: string): Term | undefined {
   let active: Term | undefined;
   for (const term of terms) {
+    // plan/23 §7.2 — a degree term runs alongside the others: it is never *the* active term, so it can't shadow a semester or turn the days between semesters into class days.
+    if (term.kind === "degree") continue;
     if (term.startDate > dateKey || dateKey > term.endDate) continue;
     if (!active || term.startDate > active.startDate || (term.startDate === active.startDate && term.endDate < active.endDate)) active = term;
   }
@@ -24,8 +26,14 @@ export function isBreakMode(terms: Term[], dateKey: string): boolean {
 export const termKindLabels: Record<Term["kind"], string> = {
   semester: "Semester",
   break: "Break",
-  none: "Other"
+  none: "Other",
+  degree: "Online degree (runs alongside)"
 };
+
+/** The degree terms covering `dateKey`: concurrent with whatever `getActiveTerm` returns. */
+export function getDegreeTerms(terms: Term[], dateKey: string): Term[] {
+  return terms.filter((term) => term.kind === "degree" && term.startDate <= dateKey && dateKey <= term.endDate);
+}
 
 /** Days a term covers, both ends included. */
 export function termLengthDays(startDate: string, endDate: string): number {
@@ -62,4 +70,13 @@ export function termFormErrors(draft: Pick<Term, "name" | "startDate" | "endDate
 /** The other terms a draft shares days with, for saying which one wins on those days. */
 export function overlappingTerms(terms: Term[], draft: Pick<Term, "startDate" | "endDate">, ignoreId?: string): Term[] {
   return terms.filter((term) => term.id !== ignoreId && term.startDate <= draft.endDate && draft.startDate <= term.endDate);
+}
+
+/**
+ * Courses that sit in a degree term (plan/23 §7.2). Workload is about the PhD plan, so their blocks,
+ * assessment prep and weekly shares stay out of "required" exactly as their sessions stay out of "actual".
+ */
+export function degreeCourseIds(courses: Pick<Course, "id" | "termId">[], terms: Pick<Term, "id" | "kind">[]): ReadonlySet<string> {
+  const degree = new Set(terms.filter((term) => term.kind === "degree").map((term) => term.id));
+  return new Set(courses.filter((course) => course.termId && degree.has(course.termId)).map((course) => course.id));
 }

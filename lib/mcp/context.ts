@@ -84,8 +84,12 @@ export async function requireModule(ctx: ToolContext, moduleId: ModuleId, label:
 }
 
 /** plan/23 §2 — what every guide-meeting tool returns while the module is off, so a client knows how to turn it on. */
+export function moduleDisabledText(module: ModuleId): string {
+  return JSON.stringify({ error: "module_disabled", module, enable: "set_module_enabled" });
+}
+
 export function moduleDisabled(module: ModuleId): CallToolResult {
-  return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "module_disabled", module, enable: "set_module_enabled" }) }] };
+  return { isError: true, content: [{ type: "text", text: moduleDisabledText(module) }] };
 }
 
 /**

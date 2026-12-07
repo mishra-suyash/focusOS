@@ -17,10 +17,11 @@ import { FieldValue } from "firebase-admin/firestore";
 import { saveDailySchedule, userCol } from "@/lib/admin-writes";
 import { isFromDroppedCourse, effectiveCourseStatus } from "@/lib/courses";
 import { isScoredSitting } from "@/lib/gamify";
-import { TRACKS } from "@/lib/track";
+import { resolveSlotTrack, TRACKS, type TrackContext } from "@/lib/track";
 import { actorInput, butlerNever, butlerRefusal, diff, pushCalendar, runWrite, type ActivityChange, type CalendarMode } from "@/lib/mcp/activity";
-import { compact, fail, ok, type ToolContext } from "@/lib/mcp/context";
-import { dayAsOpened } from "@/lib/mcp/day";
+import { compact, fail, moduleDisabledText, ok, type ToolContext } from "@/lib/mcp/context";
+import { syncMeetingFromBlock } from "@/lib/mcp/guide-data";
+import { dayAsOpened, trackContextFor } from "@/lib/mcp/day";
 import { blockMoveRefusal } from "@/lib/early-start";
 import { blockView, blocksView, proposalView } from "@/lib/mcp/views";
 import { plannedWorkOf } from "@/lib/planned-work";
@@ -33,36 +34,38 @@ import { dayShapeConflict, dayShapeWindows, DEFAULT_MAX_SITTINGS_PER_DAY, DEFAUL
 import { addDaysToKey } from "@/lib/dates";
 import { getDay, parseISO } from "date-fns";
 import { sittingPlannedMinutes, sittingRemainingMinutes, slotAutoStatus, slotCoverageMinutes } from "@/lib/tracking";
-import type { BlockProposal, Checkpoint, Course, DailySchedule, Day, Goal, ItemSource, Paper, PomodoroSession, ScheduleSlot, SlotObjectiveRef, Task, Track } from "@/types";
+import type { BlockProposal, Checkpoint, Codebase, CodeModule, Course, DailySchedule, Day, FeedbackItem, Goal, Meeting, ItemSource, Paper, PomodoroSession, ScheduleSlot, SlotObjectiveRef, Task, Track } from "@/types";
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-MM-dd");
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:mm");
 const idempotencyKey = z.string().max(200).optional().describe("Optional. Repeating a call with the same key returns the first result instead of writing twice.");
 /** Block types Claude may place. Classes come from courses and external blocks from Google Calendar. */
-const placeable = z.enum(["deep_work", "reading", "admin", "meal", "free", "break", "commute", "sleep", "gym", "custom", "meeting"]);
+export const placeable = z.enum(["deep_work", "reading", "admin", "meal", "free", "break", "commute", "sleep", "gym", "custom", "meeting"]);
 const needsWrite = requireScopes("read", "write");
 
-interface DayContext {
+export interface DayContext {
   schedule: DailySchedule | null;
   slots: ScheduleSlot[];
   sessionsOnDate: PomodoroSession[];
   isClockDay: boolean;
   minute: number;
   scheduleDay: string;
+  /** What a block's default track needs (plan/23 §1.1): resolved once when the day is opened. */
+  trackContext?: TrackContext;
 }
 
 /** Past dates, closed days, and (today) the part of the day already gone are read-only. */
-async function openDay(ctx: ToolContext, date: string): Promise<DayContext | string> {
+export async function openDay(ctx: ToolContext, date: string): Promise<DayContext | string> {
   const frame = await ctx.frame();
   if (date < frame.scheduleDay) return "That date has passed; past days are read-only through this connection.";
   const [schedule, day, sessions] = await Promise.all([ctx.get<DailySchedule>("dailySchedules", date), ctx.get<Day>("days", date), ctx.list<PomodoroSession>("pomodoroSessions")]);
   if (day?.closedAt || day?.session?.endedAt) return `${date} is already closed (ended or wrapped up), so its plan is read-only.`;
   const slots = await dayAsOpened(ctx, date, schedule?.slots ?? []);
-  return { schedule, slots, sessionsOnDate: sessions.filter((s) => frame.slotDay(s) === date), isClockDay: date === frame.scheduleDay, minute: frame.minute, scheduleDay: frame.scheduleDay };
+  return { schedule, slots, sessionsOnDate: sessions.filter((s) => frame.slotDay(s) === date), isClockDay: date === frame.scheduleDay, minute: frame.minute, scheduleDay: frame.scheduleDay, trackContext: await trackContextFor(ctx) };
 }
 
 /** A block Claude may move or remove: placed by the person or the planner, not started, not finished. */
-function editableRefusal(slot: ScheduleSlot, day: DayContext): string | null {
+export function editableRefusal(slot: ScheduleSlot, day: DayContext): string | null {
   // The rule is shared with the app (`blockMoveRefusal`, lib/early-start.ts); the wording is Claude's.
   switch (blockMoveRefusal(slot, day)) {
     case "locked":
@@ -90,7 +93,7 @@ async function boundsRefusal(ctx: ToolContext, slot: Pick<ScheduleSlot, "type" |
   return null;
 }
 
-const calendarMode = z
+export const calendarMode = z
   .enum(["push", "skip", "dryRun"])
   .optional()
   .describe(
@@ -98,7 +101,7 @@ const calendarMode = z
   );
 
 /** One day's edit, worked out but not yet saved: what the day would hold, what to tell Claude, and what to record. */
-interface DayEdit {
+export interface DayEdit {
   date: string;
   day: DayContext;
   slots: ScheduleSlot[];
@@ -164,7 +167,7 @@ async function shapeWarnings(ctx: ToolContext, edit: DayEdit) {
   return { ...capWarning, ...(warnings.length > 0 ? { dayShapeWarnings: warnings } : {}) };
 }
 
-async function scheduleWrite(ctx: ToolContext, tool: string, key: string | undefined, mode: CalendarMode | undefined, build: () => Promise<DayEdit | CallToolResult>, actor?: ItemSource): Promise<CallToolResult> {
+export async function scheduleWrite(ctx: ToolContext, tool: string, key: string | undefined, mode: CalendarMode | undefined, build: () => Promise<DayEdit | CallToolResult>, actor?: ItemSource): Promise<CallToolResult> {
   if (mode === "dryRun") {
     const edit = await build();
     if ("content" in edit) return edit;
@@ -197,7 +200,7 @@ async function scheduleWrite(ctx: ToolContext, tool: string, key: string | undef
 }
 
 /** A never-planned date is built before the first edit: say so, and name what the build put there. */
-function builtDayNote(day: DayContext) {
+export function builtDayNote(day: DayContext) {
   if (day.schedule) return undefined;
   return {
     note: "This date had no saved plan, so saving this edit also saved the day as the app shows it: its classes, commitments and routine blocks. Those are part of the day either way; FocusOS-made blocks among them are pushed to the calendar unless calendar is \"skip\".",
@@ -205,23 +208,28 @@ function builtDayNote(day: DayContext) {
   };
 }
 
-function viewFor(date: string, day: DayContext) {
-  return { dateKey: date, scheduleDay: day.scheduleDay, minute: day.minute, sessionsOnDate: day.sessionsOnDate };
+export function viewFor(date: string, day: DayContext) {
+  return { dateKey: date, scheduleDay: day.scheduleDay, minute: day.minute, sessionsOnDate: day.sessionsOnDate, trackContext: day.trackContext };
 }
 
-const objectiveInput = z
+export const objectiveInput = z
   .discriminatedUnion("kind", [
     z.object({ kind: z.literal("paper"), paperId: z.string(), passNo: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional().describe("1 Skim, 2 Read, 3 Deep dive. Default: the paper's next pass.") }),
     z.object({ kind: z.literal("readingHabit") }).describe("An open reading sitting: the paper is picked when it starts."),
     z.object({ kind: z.literal("nextReading") }).describe("The next paper pass in the reading queue's order (in progress, then queued, then priority), resolved now so the block is titled e.g. \"Read: LithOS\". Change the pick later with update_block."),
     z.object({ kind: z.literal("revisionQueue") }).describe("Work the spaced-revision queue."),
     z.object({ kind: z.literal("checkpoint"), courseId: z.string(), checkpointId: z.string() }).describe("Prep for an assessment."),
-    z.object({ kind: z.literal("goal"), goalId: z.string(), milestoneId: z.string().optional() })
+    z.object({ kind: z.literal("goal"), goalId: z.string(), milestoneId: z.string().optional() }),
+    z.object({ kind: z.literal("meeting"), meetingId: z.string() }).describe("Prep for a guide meeting (type admin, the default) or the meeting itself (type meeting). Needs the guideMeetings module on, else module_disabled."),
+    z.object({ kind: z.literal("feedback"), feedbackId: z.string() }).describe("Work that addresses a guide feedback item. Needs the guideMeetings module on, else module_disabled."),
+    z.object({ kind: z.literal("codebase"), codebaseId: z.string(), moduleId: z.string().optional() }).describe("A code-reading sitting on a codebase (and optionally one of its modules). Its focus minutes land on that module."),
+    z.object({ kind: z.literal("workout"), routineRef: z.string().regex(/^opengym:.+/, "opengym:<routineId>"), routineName: z.string().max(200).optional() }).describe("A gym block for an OpenGym routine; the workout OpenGym records that day completes it."),
+    z.object({ kind: z.literal("lifeTask"), taskId: z.string() }).describe("A degree or admin task sitting.")
   ])
   .describe("What the block is for. A paper objective makes focus time in the block count toward that paper's Reading time and pass, exactly like a sitting the weekly planner placed.");
 type ObjectiveInput = z.infer<typeof objectiveInput>;
 
-const trackInput = z.enum(TRACKS as [Track, ...Track[]]).describe(
+export const trackInput = z.enum(TRACKS as [Track, ...Track[]]).describe(
   "What kind of work this is: impl, code, lit, course, ta, admin, meeting, degree, fitness, personal or tooling. Sessions started in the block inherit it. impl + code + lit + course + ta + admin is \"PhD focus\"; degree, fitness, personal and tooling work is reported apart and stays out of Workload. Omit it to let FocusLab derive one from what the block is for (a paper pass is lit, a gym block fitness, a meeting meeting)."
 );
 
@@ -250,6 +258,9 @@ interface ResolvedObjective {
   type?: ScheduleSlot["type"];
   defaultTitle: string;
   courseId?: string;
+  /** Tasks the objective implies (a lifeTask sitting is for that task). */
+  taskIds?: string[];
+  meetingTitle?: string;
 }
 
 /**
@@ -287,6 +298,41 @@ async function resolveObjective(ctx: ToolContext, objective: ObjectiveInput): Pr
     if (!checkpoint) return `No assessment ${objective.checkpointId} in course ${objective.courseId}.`;
     if (["done", "submitted", "missed"].includes(checkpoint.status)) return `"${checkpoint.title}" is ${checkpoint.status}; there's nothing left to prep.`;
     return { objectiveRef: { kind: "checkpoint", id: checkpoint.id }, type: "deep_work", defaultTitle: `Prep: ${checkpoint.title}`, courseId: objective.courseId };
+  }
+  if (objective.kind === "meeting" || objective.kind === "feedback") {
+    if (!(await ctx.modules()).has("guideMeetings")) return moduleDisabledText("guideMeetings");
+    if (objective.kind === "meeting") {
+      const meeting = await ctx.get<Meeting>("meetings", objective.meetingId);
+      if (!meeting) return `No meeting with id ${objective.meetingId}.`;
+      if (meeting.status === "held" || meeting.status === "cancelled") return `"${meeting.title}" is ${meeting.status}; there's nothing left to prepare for.`;
+      return { objectiveRef: { kind: "meeting", id: meeting.id }, type: "admin", defaultTitle: `Prep: ${meeting.title}`, meetingTitle: meeting.title };
+    }
+    const item = await ctx.get<FeedbackItem>("feedbackItems", objective.feedbackId);
+    if (!item) return `No feedback item with id ${objective.feedbackId}.`;
+    if (!item.confirmed) return "That feedback item is an unconfirmed Butler capture; the person confirms it before work is planned against it.";
+    if (item.status === "addressed" || item.status === "dropped") return `That feedback item is ${item.status}.`;
+    const text = item.text.length > 70 ? `${item.text.slice(0, 67)}…` : item.text;
+    return { objectiveRef: { kind: "feedback", id: item.id }, type: "deep_work", defaultTitle: `Feedback: ${text}` };
+  }
+  if (objective.kind === "codebase") {
+    const codebase = await ctx.get<Codebase>("codebases", objective.codebaseId);
+    if (!codebase) return `No codebase with id ${objective.codebaseId}.`;
+    if (codebase.status === "done") return `"${codebase.name}" is marked done.`;
+    if (codebase.status === "proposed") return `"${codebase.name}" is only proposed; the person accepts it before work is planned against it.`;
+    const mod = objective.moduleId ? (await ctx.sub<CodeModule>("codebases", codebase.id, "modules")).find((item) => item.id === objective.moduleId) : undefined;
+    if (objective.moduleId && !mod) return `"${codebase.name}" has no module ${objective.moduleId}.`;
+    if (mod?.status === "proposed") return `Module "${mod.path}" is only proposed; the person accepts it first.`;
+    return { objectiveRef: { kind: "codebase", id: codebase.id, ...(mod ? { moduleId: mod.id } : {}) }, type: "deep_work", defaultTitle: `Code: ${codebase.name}${mod ? ` · ${mod.path}` : ""}` };
+  }
+  if (objective.kind === "workout") {
+    const name = objective.routineName?.trim();
+    return { objectiveRef: { kind: "workout", routineRef: objective.routineRef, ...(name ? { routineName: name } : {}) }, type: "gym", defaultTitle: name ? `Gym: ${name}` : "Gym" };
+  }
+  if (objective.kind === "lifeTask") {
+    const task = await ctx.get<Task>("tasks", objective.taskId);
+    if (!task) return `No task with id ${objective.taskId}.`;
+    if (task.status === "done" || task.dismissedAt) return `"${task.title}" is already ${task.status === "done" ? "done" : "dismissed"}.`;
+    return { objectiveRef: { kind: "lifeTask", id: task.id }, type: "admin", defaultTitle: task.title, taskIds: [task.id] };
   }
   const goal = await ctx.get<Goal>("goals", objective.goalId);
   if (!goal) return `No goal with id ${objective.goalId}.`;
@@ -327,7 +373,7 @@ type BlockInput = { title?: string; type?: ScheduleSlot["type"]; startTime: stri
  * sitting bounds, and its references are live. `plannedMinutes` is its length: that is what the day
  * score and the resume timer measure it against.
  */
-async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, base?: ScheduleSlot): Promise<ScheduleSlot | string> {
+export async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, base?: ScheduleSlot): Promise<ScheduleSlot | string> {
   if (minutesFromTime(input.endTime) <= minutesFromTime(input.startTime)) return `"${input.title ?? base?.title ?? "block"}" must end after it starts (blocks can't cross midnight).`;
   if (day.isClockDay && minutesFromTime(input.startTime) < day.minute) return `It's already past ${input.startTime} today; place "${input.title ?? base?.title ?? "the block"}" later.`;
   const resolved = input.objective ? await resolveObjective(ctx, input.objective) : null;
@@ -335,7 +381,7 @@ async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, 
   const type = input.type ?? base?.type ?? resolved?.type;
   if (!type) return "Give the block a type.";
   if (resolved?.type === "reading" && type !== "reading") return `A ${input.objective!.kind === "paper" ? "paper" : "reading"} sitting is a reading block (type "reading").`;
-  const title = (input.title ?? base?.title ?? resolved?.defaultTitle)?.trim();
+  const title = (input.title ?? base?.title ?? (resolved?.meetingTitle && type === "meeting" ? resolved.meetingTitle : resolved?.defaultTitle))?.trim();
   if (!title) return "Give the block a title (or an objective to name it from).";
   const courseId = input.courseId ?? resolved?.courseId ?? base?.courseId;
   const refused = await workRefusal(ctx, { courseId: input.courseId ?? resolved?.courseId, bucket: input.bucket, taskIds: input.taskIds });
@@ -350,7 +396,7 @@ async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, 
     type,
     startTime: input.startTime,
     endTime: input.endTime,
-    assignedTaskIds: input.taskIds ?? base?.assignedTaskIds ?? [],
+    assignedTaskIds: input.taskIds ?? resolved?.taskIds ?? base?.assignedTaskIds ?? [],
     courseId,
     bucket: input.bucket ?? base?.bucket,
     note: input.note ?? base?.note ?? "",
@@ -375,7 +421,7 @@ async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, 
   return slot;
 }
 
-function slotSummary(slot: ScheduleSlot) {
+export function slotSummary(slot: ScheduleSlot) {
   return `${slot.startTime}–${slot.endTime} ${slot.title}`;
 }
 
@@ -444,6 +490,55 @@ async function proposalsOn(ctx: ToolContext, date: string): Promise<BlockProposa
 /** Firestore rejects undefined; a block built through `createSlot` carries plenty of them. */
 function stripUndefined<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export interface MeetingBlockInput {
+  date: string;
+  title: string;
+  attendees?: string[];
+  startTime?: string;
+  endTime?: string;
+  window?: "morning" | "afternoon" | "evening";
+  durationMinutes?: number;
+  tentative?: boolean;
+  agenda?: string[];
+  note?: string;
+  /** plan/23 §4 — the `meetings` document this block is the meeting itself for; the block gets `{kind: "meeting"}` so the two link both ways. */
+  meetingId?: string;
+}
+
+/** One meeting block on a date, as `add_meeting` places it. Shared with `create_meeting`, which also writes the meeting document. */
+export async function meetingBlockEdit(ctx: ToolContext, { date, title, attendees, startTime, endTime, window, durationMinutes, tentative, agenda, note, meetingId }: MeetingBlockInput): Promise<DayEdit | CallToolResult> {
+  const day = await openDay(ctx, date);
+  if (typeof day === "string") return fail(day);
+  if (Boolean(startTime) !== Boolean(endTime)) return fail("Give both startTime and endTime, or a window instead.");
+  if (!startTime && !window) return fail("Give a time (startTime and endTime) or a window (morning, afternoon, evening).");
+  // A window is held inside the person's working hours, so "morning" doesn't start at midnight.
+  const working = (await ctx.settings()).workingWindow ?? DEFAULT_WORKING_WINDOW;
+  const part = window ? TIME_OF_DAY_WINDOWS[window] : null;
+  const clipped = part ? { start: Math.max(part.start, minutesFromTime(working.startTime)), end: Math.min(part.end, minutesFromTime(working.endTime)) } : null;
+  const range = startTime ? { start: minutesFromTime(startTime), end: minutesFromTime(endTime!) } : clipped && clipped.end > clipped.start ? clipped : part!;
+  if (range.end <= range.start) return fail("A meeting must end after it starts.");
+  if (day.isClockDay && range.end <= day.minute) return fail("That time has already passed today.");
+  const soft = tentative ?? !startTime;
+  const expected = durationMinutes ? `about ${durationMinutes} min` : "";
+  const slot = createSlot({
+    title: title.trim(),
+    type: "meeting",
+    startTime: minutesToTime(Math.max(range.start, day.isClockDay ? Math.ceil(day.minute / 15) * 15 : range.start)),
+    endTime: minutesToTime(range.end),
+    note: [note, soft && !startTime ? `Time TBC (${window}${expected ? `, ${expected}` : ""})` : expected].filter(Boolean).join(" · "),
+    tentative: soft || undefined,
+    meeting: compact({ attendees, window, agenda }) as ScheduleSlot["meeting"],
+    ...(meetingId ? { objectiveRef: { kind: "meeting" as const, id: meetingId } } : {})
+  });
+  return {
+    date,
+    day,
+    slots: [...day.slots, slot],
+    result: compact({ added: blockView(slot, viewFor(date, day)), tentative: soft ? "Held softly: other blocks can go here, and planning still uses the time." : undefined, builtDay: builtDayNote(day) }),
+    changes: [{ targetType: "block", targetId: `${date}/${slot.id}`, title: slot.title, before: null, after: { date, startTime: slot.startTime, endTime: slot.endTime, type: slot.type, tentative: slot.tentative ?? false } }]
+  };
 }
 
 export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
@@ -710,10 +805,10 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       title: "Free time on a day",
       description:
         "The gaps on a date that a sitting fits in, net of everything on the day as the app opens it (routine such as sleep, meals and gym, classes, commitments, calendar events, every block including tentative ones) and of pending proposals. Gaps are inside the day shape's windows (labelled deep or light) when one is set, else inside the working window; on today they start from now. Each gap is at least the shortest sitting (or minMinutes) and says the longest single sitting that fits. Also: the minutes already planned as sittings that day and the last 7 days' average focus minutes, for sizing a suggestion.",
-      inputSchema: z.object({ date: dateKey.optional().describe("Default: scheduleDayKey."), minMinutes: z.number().int().min(5).max(480).optional() }),
+      inputSchema: z.object({ date: dateKey.optional().describe("Default: scheduleDayKey."), minMinutes: z.number().int().min(5).max(480).optional(), excludeTracks: z.array(trackInput).max(11).optional().describe("PhD-only capacity: leave blocks with these tracks (degree, fitness, personal, tooling…) out of plannedSittingMinutes and focusLast7Days. The gaps themselves are unchanged: a gap is free whatever is around it.") }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     },
-    async ({ date, minMinutes }) => {
+    async ({ date, minMinutes, excludeTracks }) => {
       const frame = await ctx.frame();
       const key = date ?? frame.scheduleDay;
       if (key < frame.scheduleDay) return fail("That date has passed.");
@@ -729,7 +824,10 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       const gaps = freeGaps({ slots, alsoBusy: pending.map((p) => p.slot), windows, floor: key === frame.scheduleDay ? Math.ceil(frame.minute / 5) * 5 : 0, minMinutes, bounds });
       // The 7 days before today, by the day each session counts for.
       const lastWeek = Array.from({ length: 7 }, (_, i) => addDaysToKey(frame.today, -(i + 1)));
-      const focus = sessions.filter((s) => s.mode === "work" && lastWeek.includes(frame.sessionDay(s))).reduce((sum, s) => sum + s.minutes, 0);
+      const skip = new Set<Track>(excludeTracks ?? []);
+      const trackContext = await trackContextFor(ctx);
+      const focus = sessions.filter((s) => s.mode === "work" && lastWeek.includes(frame.sessionDay(s)) && !(s.track && skip.has(s.track))).reduce((sum, s) => sum + s.minutes, 0);
+      const countedSlots = skip.size ? slots.filter((slot) => { const t = resolveSlotTrack(slot, trackContext).track; return !(t && skip.has(t)); }) : slots;
       return ok(
         compact({
           date: key,
@@ -739,7 +837,8 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           sittingBounds: bounds,
           gaps,
           freeMinutes: gaps.reduce((sum, gap) => sum + gap.minutes, 0),
-          plannedSittingMinutes: plannedWorkOf(slots, papers).minutes,
+          plannedSittingMinutes: plannedWorkOf(countedSlots, papers).minutes,
+          excludedTracks: skip.size ? [...skip] : undefined,
           pendingProposals: pending.length > 0 ? pending.map((p) => `${p.slot.startTime}–${p.slot.endTime} ${p.slot.title}`) : undefined,
           focusLast7Days: { totalMinutes: focus, averagePerDay: Math.round(focus / 7) }
         })
@@ -799,12 +898,15 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         if (attendees || agenda || actionItems) updated.meeting = { ...slot.meeting, ...(attendees ? { attendees } : {}), ...(agenda ? { agenda } : {}), ...(actionItems ? { actionItems } : {}) };
         if (!objective && objective !== null) updated.placedByUser = slot.placedByUser;
         const keys = ["title", "type", "note", "assignedTaskIds", "courseId", "bucket", "objectiveRef", "tentative", "noFocus", "track", "meeting"];
+        const changes: ActivityChange[] = [{ targetType: "block", targetId: `${date}/${slotId}`, title: updated.title, ...diff(slot, updated, keys) }];
         return {
           date,
           day,
           slots: day.slots.map((s) => (s.id === slotId ? updated : s)),
           result: { updated: blockView(updated, viewFor(date, day)) },
-          changes: [{ targetType: "block", targetId: `${date}/${slotId}`, title: updated.title, ...diff(slot, updated, keys) }]
+          changes,
+          // plan/23 §4 — the meeting document is the source of a meeting block's agenda and action items; it follows this edit.
+          afterSave: agenda || actionItems ? async () => { const change = await syncMeetingFromBlock(ctx, date, slotId, { agenda, actionItems }); if (change) changes.push(change); } : undefined
         };
       }, actor)
   );
@@ -1101,38 +1203,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       scopeChallenge: needsWrite
     },
-    async ({ date, title, attendees, startTime, endTime, window, durationMinutes, tentative, agenda, note, calendar, idempotencyKey: key }) =>
-      scheduleWrite(ctx, "add_meeting", key, calendar, async () => {
-        const day = await openDay(ctx, date);
-        if (typeof day === "string") return fail(day);
-        if (Boolean(startTime) !== Boolean(endTime)) return fail("Give both startTime and endTime, or a window instead.");
-        if (!startTime && !window) return fail("Give a time (startTime and endTime) or a window (morning, afternoon, evening).");
-        // A window is held inside the person's working hours, so "morning" doesn't start at midnight.
-        const working = (await ctx.settings()).workingWindow ?? DEFAULT_WORKING_WINDOW;
-        const part = window ? TIME_OF_DAY_WINDOWS[window] : null;
-        const clipped = part ? { start: Math.max(part.start, minutesFromTime(working.startTime)), end: Math.min(part.end, minutesFromTime(working.endTime)) } : null;
-        const range = startTime ? { start: minutesFromTime(startTime), end: minutesFromTime(endTime!) } : clipped && clipped.end > clipped.start ? clipped : part!;
-        if (range.end <= range.start) return fail("A meeting must end after it starts.");
-        if (day.isClockDay && range.end <= day.minute) return fail("That time has already passed today.");
-        const soft = tentative ?? !startTime;
-        const expected = durationMinutes ? `about ${durationMinutes} min` : "";
-        const slot = createSlot({
-          title: title.trim(),
-          type: "meeting",
-          startTime: minutesToTime(Math.max(range.start, day.isClockDay ? Math.ceil(day.minute / 15) * 15 : range.start)),
-          endTime: minutesToTime(range.end),
-          note: [note, soft && !startTime ? `Time TBC (${window}${expected ? `, ${expected}` : ""})` : expected].filter(Boolean).join(" · "),
-          tentative: soft || undefined,
-          meeting: compact({ attendees, window, agenda }) as ScheduleSlot["meeting"]
-        });
-        return {
-          date,
-          day,
-          slots: [...day.slots, slot],
-          result: compact({ added: blockView(slot, viewFor(date, day)), tentative: soft ? "Held softly: other blocks can go here, and planning still uses the time." : undefined, builtDay: builtDayNote(day) }),
-          changes: [{ targetType: "block", targetId: `${date}/${slot.id}`, title: slot.title, before: null, after: { date, startTime: slot.startTime, endTime: slot.endTime, type: slot.type, tentative: slot.tentative ?? false } }]
-        };
-      })
+    async (input) => scheduleWrite(ctx, "add_meeting", input.idempotencyKey, input.calendar, () => meetingBlockEdit(ctx, input))
   );
 
   server.registerTool(

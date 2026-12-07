@@ -11,7 +11,7 @@ import { compact } from "@/lib/mcp/context";
 import { proposalLapsed, proposalState } from "@/lib/proposals";
 import { taskState } from "@/lib/tasks";
 import { todayKey } from "@/lib/dates";
-import { resolveSlotTrack } from "@/lib/track";
+import { resolveSlotTrack, type TrackContext } from "@/lib/track";
 import type { BlockProposal, Course, Paper, PomodoroSession, ScheduleSlot, Task } from "@/types";
 
 export type Timing = "past" | "now" | "upcoming";
@@ -24,7 +24,7 @@ export type Timing = "past" | "now" | "upcoming";
  * a work block is completed / partial / missed by its focus time (`pastBlockOutcome`), anything else
  * reads "past"; a hand-set Done or Skipped wins.
  */
-export function blockView(slot: ScheduleSlot, ctx: { dateKey: string; scheduleDay: string; minute: number; sessionsOnDate: PomodoroSession[]; nextReading?: string }) {
+export function blockView(slot: ScheduleSlot, ctx: { dateKey: string; scheduleDay: string; minute: number; sessionsOnDate: PomodoroSession[]; nextReading?: string; trackContext?: TrackContext }) {
   const timing: Timing =
     ctx.dateKey < ctx.scheduleDay ? "past" : ctx.dateKey > ctx.scheduleDay ? "upcoming" : (({ active: "now", completed: "past", upcoming: "upcoming", skipped: "past" }) as const)[computeSlotStatus({ ...slot, status: "upcoming" }, ctx.minute)];
   const covered = slotCoverageMinutes(slot, ctx.sessionsOnDate);
@@ -72,17 +72,20 @@ export function blockView(slot: ScheduleSlot, ctx: { dateKey: string; scheduleDa
     tentative: slot.tentative || undefined,
     noFocus: slot.noFocus || undefined,
     // plan/23 §1.1 — the stored track, else what the block is for implies (trackSource says which).
-    ...resolvedTrackView(slot),
+    ...resolvedTrackView(slot, ctx.trackContext),
     meeting: slot.meeting,
     // plan/21 F3/F8 — who placed it (absent = the person) and the person's own wrap-up answer.
     source: slot.source === "butler" ? "butler" : undefined,
-    selfReport: slot.selfReport?.outcome
+    selfReport: slot.selfReport?.outcome,
+    // plan/23 §10 (A1) — why a planned block didn't happen, in the person's own answer.
+    missReason: slot.missReason ? compact({ reason: slot.missReason.reason, note: slot.missReason.note }) : undefined,
+    workoutId: slot.workoutId
   });
 }
 
 /** `track` / `trackSource` for a block view: absent when the block is unclassified. */
-function resolvedTrackView(slot: ScheduleSlot) {
-  const { track, trackSource } = resolveSlotTrack(slot);
+function resolvedTrackView(slot: ScheduleSlot, context?: TrackContext) {
+  const { track, trackSource } = resolveSlotTrack(slot, context);
   return track ? { track, trackSource: trackSource ?? undefined } : {};
 }
 
@@ -134,6 +137,8 @@ export function taskView(task: Task, opts: { full?: boolean; todayKey?: string }
     dismissReason: task.dismissReason,
     priority: task.priority,
     category: task.category,
+    area: task.area,
+    artifact: task.artifact,
     dueDate: task.dueDate,
     courseId: task.courseId,
     bucket: task.bucket,

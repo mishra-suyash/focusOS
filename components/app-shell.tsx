@@ -1,5 +1,6 @@
 "use client";
 
+import { GuideBackfillOffer } from "@/components/guide/guide-backfill-offer";
 import {
   BarChart3,
   BookOpen,
@@ -10,6 +11,7 @@ import {
   ClipboardList,
   Flag,
   Gauge,
+  Handshake,
   GraduationCap,
   HelpCircle,
   LayoutDashboard,
@@ -74,6 +76,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/review", label: "Revise", icon: BrainCircuit, moduleId: "revise", group: "primary" },
   { href: "/goals", label: "Goals", icon: Flag, moduleId: "goals", group: "primary" },
   { href: "/coach", label: "Coach", icon: Gauge, moduleId: "coach", group: "primary" },
+  { href: "/guide", label: "Guide meetings", icon: Handshake, moduleId: "guideMeetings", group: "primary" },
   { href: "/reviews/daily", label: "Daily wrap-up", icon: ClipboardList, group: "more" },
   { href: "/analytics", label: "Analytics", icon: BarChart3, moduleId: "analytics", group: "more" },
   { href: "/insights", label: "AI Insights", icon: Sparkles, moduleId: "insights", group: "more" }
@@ -336,6 +339,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
       <ModuleChangeToast />
+      <GuideBackfillOffer />
       <UsageOverlay />
     </div>
   );

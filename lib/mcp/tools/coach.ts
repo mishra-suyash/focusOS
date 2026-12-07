@@ -14,7 +14,13 @@ import { actorInput, butlerNever, runWrite } from "@/lib/mcp/activity";
 import { compact, fail, ok, type ToolContext } from "@/lib/mcp/context";
 import { bucketRanges, computeMetrics, METRIC_BY_KEY, METRIC_DEFS, METRIC_KEYS, METRICS_VERSION, type MetricInputs, type MetricValue } from "@/lib/metrics";
 import { TRACKS } from "@/lib/track";
-import type { CoachSettings, DailySchedule, Day, Paper, PomodoroSession, Track, WeeklyTargets } from "@/types";
+import { guideOverview } from "@/lib/mcp/guide-data";
+import { sleepHoursOf, weight7dMean, weightTrendPerWeek } from "@/lib/body";
+import { codebaseProgress } from "@/lib/code";
+import { adminItems, degreeItems } from "@/lib/degree";
+import { degreeCourseIds } from "@/lib/terms";
+import { bodyData, todayBody } from "@/lib/mcp/tools/body";
+import type { Checkpoint, Codebase, CodeModule, CoachSettings, Course, ScheduleSlot, Term, TrainingPlan, DailySchedule, Day, FeedbackItem, Meeting, Paper, PomodoroSession, Task, Track, WeeklyTargets } from "@/types";
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
@@ -22,6 +28,76 @@ const needsWrite = requireScopes("read", "write");
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-MM-dd");
 const idempotencyKey = z.string().max(200).optional().describe("Optional. Repeating a call with the same key returns the first result instead of writing twice.");
 const SETTINGS_DOC = (uid: string) => userCol(uid, "meta").doc("settings");
+
+/** OpenGym's mirrors, as `computeMetrics` reads them. */
+async function bodyInputs(ctx: ToolContext, wakeAnchor: string) {
+  const { workouts, bodyMetrics, synced } = await bodyData(ctx);
+  return { workouts, bodyMetrics, bodySynced: synced, wakeAnchor };
+}
+
+/** The week's training and weight in a line each, for `get_coach_week` (`get_body` has the detail). Reads the mirrors `inputs` already holds. */
+async function bodyWeek(ctx: ToolContext, inputs: MetricInputs, from: string, to: string) {
+  if (!inputs.bodySynced) return null;
+  const plan = await ctx.get<TrainingPlan>("trainingPlan", "current");
+  const metrics = (inputs.bodyMetrics ?? []).filter((m) => m.date <= to);
+  return compact({
+    workouts: (inputs.workouts ?? []).filter((w) => w.date >= from && w.date <= to).map((w) => ({ date: w.date, routine: w.routineName, durationMin: w.durationMin })),
+    plannedRoutines: plan ? Object.fromEntries(Object.entries(plan.days).filter(([, v]) => v).map(([k, v]) => [k, v!.routineName])) : undefined,
+    weightMean7d: weight7dMean(metrics, to),
+    weightTrendKgPerWeek: weightTrendPerWeek(metrics)
+  });
+}
+
+/** 14 days of check-in against the wake anchor, with the first start of each day: the Energy tab's data. */
+function energyWeek(inputs: MetricInputs, from: string, to: string, anchor: string) {
+  const days: string[] = [];
+  for (let d = from; d <= to; d = addDaysToKey(d, 1)) days.push(d);
+  return {
+    anchor,
+    days: days.map((date) => {
+      const day = inputs.days.find((item) => item.date === date);
+      const first = computeMetrics(inputs, date, date, ["firstStart"]).firstStart?.value ?? null;
+      return compact({ date, wakeTime: day?.checkin?.wakeTime, bedTime: day?.checkin?.bedTime, sleepHours: sleepHoursOf(day?.checkin) ?? undefined, energyAM: day?.checkin?.energyAM, energyPM: day?.review?.energyRating, mood: day?.checkin?.mood, firstStartMinute: first ?? undefined });
+    })
+  };
+}
+
+/** Code reading and outcomes this week: the codebases in play and what sessions and tasks produced. */
+async function codeWeek(ctx: ToolContext, inputs: MetricInputs, from: string, to: string) {
+  const codebases = (await ctx.list<Codebase>("codebases")).filter((codebase) => codebase.status !== "done");
+  const outcomes = [
+    ...inputs.sessions.filter((s) => s.outcome && inputs.sessionDay(s) >= from && inputs.sessionDay(s) <= to).map((s) => ({ kind: "session", date: inputs.sessionDay(s), ...s.outcome })),
+    ...(inputs.tasks ?? []).filter((t) => t.artifact && t.completedAt && inputs.dayOf(t.completedAt) >= from && inputs.dayOf(t.completedAt) <= to).map((t) => ({ kind: "task", date: inputs.dayOf(t.completedAt!), ...t.artifact }))
+  ];
+  const sessions = inputs.sessions.filter((s) => s.mode === "work" && s.codebaseId && inputs.sessionDay(s) >= from && inputs.sessionDay(s) <= to);
+  return compact({
+    codebases: await Promise.all(codebases.map(async (codebase) => ({ id: codebase.id, name: codebase.name, status: codebase.status, progress: codebaseProgress(codebase, await ctx.sub<CodeModule>("codebases", codebase.id, "modules"), inputs.sessions as Pick<PomodoroSession, "mode" | "minutes" | "codebaseId" | "moduleId">[]), minutesThisWeek: sessions.filter((s) => s.codebaseId === codebase.id).reduce((sum, s) => sum + s.minutes, 0) }))),
+    outcomes
+  });
+}
+
+/** Degree deadlines and admin tasks, for `get_coach_week` (21 days) and `get_overview.degreeDeadlines14d` (14). */
+export async function degreeAdmin(ctx: ToolContext, horizonDays: number, loaded?: { tasks?: Task[]; schedules?: { dateKey: string; slots: ScheduleSlot[] }[] }) {
+  const [frame, courses, terms] = await Promise.all([ctx.frame(), ctx.list<Course>("courses"), ctx.list<Term>("terms")]);
+  const tasks = loaded?.tasks ?? (await ctx.list<Task>("tasks"));
+  const rawSchedules = loaded?.schedules ?? (await ctx.list<DailySchedule>("dailySchedules")).map((schedule) => ({ dateKey: schedule.dateKey ?? schedule.id, slots: schedule.slots ?? [] }));
+  const degree = degreeCourseIds(courses, terms);
+  const checkpoints = (await Promise.all(courses.filter((course) => degree.has(course.id)).map((course) => ctx.sub<Checkpoint>("courses", course.id, "checkpoints")))).flat();
+  // Blocks planned per task need the day documents only; covered minutes aren't part of a deadline figure.
+  const slotRefInputs = { schedules: rawSchedules, sessions: [] as PomodoroSession[], slotDateOf: frame.slotDay, today: frame.scheduleDay };
+  return {
+    degreeTerms: terms.filter((term) => term.kind === "degree").map((term) => ({ id: term.id, name: term.name, startDate: term.startDate, endDate: term.endDate })),
+    degree: degreeItems({ courses, terms, checkpoints, tasks, slotRefInputs, today: frame.today, horizonDays }),
+    admin: adminItems({ tasks, today: frame.today, horizonDays })
+  };
+}
+
+/** `get_overview.coach` (spec §9): this week's targets status and what today asks for. */
+export async function coachOverview(ctx: ToolContext) {
+  const frame = await ctx.frame();
+  const doc = await ctx.get<WeeklyTargets>("weeklyTargets", mondayOf(frame.today));
+  return compact({ weekTargetsStatus: doc?.status ?? "none", ...(await todayBody(ctx)) });
+}
 
 /** Everything `computeMetrics` reads, from one person's data. Heavy (all sessions), so tools build it once per call. */
 export async function metricInputs(ctx: ToolContext): Promise<MetricInputs> {
@@ -39,9 +115,12 @@ export async function metricInputs(ctx: ToolContext): Promise<MetricInputs> {
     minuteOf: (iso) => zonedMinute(new Date(iso), frame.timeZone),
     dayOf: frame.at,
     schedules: schedules.map((schedule) => ({ dateKey: schedule.dateKey, slots: schedule.slots ?? [] })),
-    days: days.map((day) => ({ date: day.date ?? day.id, dayOff: day.dayOff, review: day.review })),
+    days: days.map((day) => ({ date: day.date ?? day.id, dayOff: day.dayOff, review: day.review, checkin: day.checkin })),
     papers,
     modules,
+    ...(await bodyInputs(ctx, coachSettingsOf((await ctx.settings()).coach).wakeAnchor)),
+    tasks: await ctx.list<Task>("tasks"),
+    guide: modules.has("guideMeetings") ? { meetings: await ctx.list<Meeting>("meetings"), feedback: await ctx.list<FeedbackItem>("feedbackItems") } : undefined,
     today: frame.today,
     scheduleDay: frame.scheduleDay,
     minute: frame.minute
@@ -63,6 +142,17 @@ async function weekView(ctx: ToolContext, inputs: MetricInputs, weekStart: strin
   const lastDoc = await ctx.get<WeeklyTargets>("weeklyTargets", lastStart);
   const baseline = computeMetrics(inputs, addDaysToKey(weekStart, -14), addDaysToKey(weekStart, -1));
   return { settings, progress, sunday, actuals, doc, last, lastDoc, baseline };
+}
+
+/** Targets the week is still short of, for `get_meeting_prep`: what the person might raise with the guide. Empty until the week's targets are accepted. */
+export async function weekTargetGaps(ctx: ToolContext) {
+  const inputs = await metricInputs(ctx);
+  const start = mondayOf(inputs.today);
+  const view = await weekView(ctx, inputs, start);
+  if (!view.doc || view.doc.status === "proposed" || view.doc.status === "dismissed") return [];
+  return targetRowViews(view.doc, view.actuals, view.settings.finalTargets, view.progress)
+    .filter((row) => row.remaining !== null && row.remaining > 0)
+    .map((row) => ({ metric: row.metric, label: row.label, target: row.target, actual: row.actual, remaining: row.remaining, onPace: row.onPace ?? undefined }));
 }
 
 export function registerCoachTools(server: McpServer, ctx: ToolContext) {
@@ -425,7 +515,13 @@ export function registerCoachTools(server: McpServer, ctx: ToolContext) {
           grades: { phd: gradeOf(rubrics.phd, phdValues), life: gradeOf(rubrics.life, lifeValues) },
           settings: { wakeAnchor: view.settings.wakeAnchor, rampMaxStepPct: view.settings.rampMaxStepPct, advanceThreshold: view.settings.advanceThreshold, finalTargets: view.settings.finalTargets },
           modules,
-          notBuilt: ["code (codebases, outcomes)", "body (training, weight)", "energy check-in (wake, sleep)", "degree term, areas and miss reasons"].concat(inputs.modules.has("guideMeetings") ? ["guide meetings"] : []),
+          guide: await guideOverview(ctx),
+          today: await todayBody(ctx),
+          code: await codeWeek(ctx, inputs, start, view.sunday),
+          degreeAdmin: await degreeAdmin(ctx, 21, { tasks: inputs.tasks as Task[] | undefined, schedules: inputs.schedules as { dateKey: string; slots: ScheduleSlot[] }[] }),
+          body: await bodyWeek(ctx, inputs, start, view.sunday),
+          energy: energyWeek(inputs, addDaysToKey(start, -13), view.sunday, view.settings.wakeAnchor),
+          
           note: "baseline14d is the 14 completed days before the week, halved for totals so it compares with weekly targets."
         })
       );

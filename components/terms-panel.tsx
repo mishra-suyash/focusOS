@@ -23,7 +23,8 @@ import type { Course, NewTerm, Term, TermKind } from "@/types";
 const kindStyles: Record<TermKind, string> = {
   semester: "bg-moss-600/10 text-moss-700 dark:text-moss-300",
   break: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
-  none: "bg-ink-100 text-ink-600 dark:bg-ink-800 dark:text-ink-300"
+  none: "bg-ink-100 text-ink-600 dark:bg-ink-800 dark:text-ink-300",
+  degree: "bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300"
 };
 
 /**
@@ -205,6 +206,7 @@ function TermForm({
             <option value="semester">Semester</option>
             <option value="break">Break</option>
             <option value="none">Other</option>
+            <option value="degree">Online degree (runs alongside)</option>
           </select>
         </label>
       </div>
@@ -235,7 +237,7 @@ function TermForm({
         </label>
       </div>
       {datesReady ? <p className="text-xs text-ink-500">{termLengthLabel(draft.startDate, draft.endDate)}, {formatTermDate(draft.startDate)} to {formatTermDate(draft.endDate)}.</p> : null}
-      {draft.kind !== "semester" ? <p className="text-xs text-ink-500">No class blocks on these days.</p> : null}
+      {draft.kind === "degree" ? <p className="text-xs text-ink-500">Runs alongside your other terms: it never becomes the current term, and its courses&apos; sessions count as Online degree, not PhD focus.</p> : draft.kind !== "semester" ? <p className="text-xs text-ink-500">No class blocks on these days.</p> : null}
       {overlaps.length > 0 ? (
         <p className="text-xs text-amber-700 dark:text-amber-300">
           Shares days with {overlaps.map((other) => `“${other.name}”`).join(", ")}. On those days the term that starts later counts.

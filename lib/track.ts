@@ -48,6 +48,46 @@ export interface TrackContext {
   courseTermKind?: (courseId: string) => string | undefined;
   /** The category of the first assigned task, when there is one. */
   taskCategory?: (taskIds: string[]) => string | undefined;
+  /** The life area (plan/23 §7.3) of a task, for a `lifeTask` objective. */
+  taskArea?: (taskId: string) => string | undefined;
+  /** Is this goal milestone implementation work? (area research and the title or milestone says so). */
+  goalIsImplementation?: (goalId: string, milestoneId?: string) => boolean;
+}
+
+/** A research goal whose title or milestone reads like building something (spec §1.1: "title/kind marks it implementation"). */
+const IMPLEMENTATION_WORDS = /\b(impl(ement(ation)?)?|build|prototype|code|coding|port|integrate|develop)\b/i;
+
+const AREA_TRACK: Record<string, Track | null> = { research: null, academics: "course", fitness: "fitness", degree: "degree", personal: "personal", admin: "admin" };
+
+/**
+ * Builds the lookups a default needs from the person's own records. Passed wherever a block's track is
+ * *resolved* (a session starting, a block shown over MCP, the metrics), so a course in a degree term
+ * reads `degree` and an admin task reads `admin` instead of falling through to "unclassified".
+ */
+export function trackContextOf(data: {
+  courses?: { id: string; termId?: string }[];
+  terms?: { id: string; kind: string }[];
+  tasks?: { id: string; category?: string; area?: string }[];
+  goals?: { id: string; title: string; area?: string; milestones?: { id: string; title: string }[] }[];
+}): TrackContext {
+  const termKind = new Map((data.terms ?? []).map((term) => [term.id, term.kind]));
+  const courseTerm = new Map((data.courses ?? []).map((course) => [course.id, course.termId]));
+  const task = new Map((data.tasks ?? []).map((item) => [item.id, item]));
+  const goals = new Map((data.goals ?? []).map((item) => [item.id, item]));
+  return {
+    courseTermKind: (courseId) => {
+      const termId = courseTerm.get(courseId);
+      return termId ? termKind.get(termId) : undefined;
+    },
+    taskCategory: (ids) => task.get(ids[0])?.category,
+    taskArea: (id) => task.get(id)?.area,
+    goalIsImplementation: (goalId, milestoneId) => {
+      const goal = goals.get(goalId);
+      if (!goal || goal.area !== "research") return false;
+      const text = `${goal.title} ${milestoneId ? goal.milestones?.find((m) => m.id === milestoneId)?.title ?? "" : ""}`;
+      return IMPLEMENTATION_WORDS.test(text);
+    }
+  };
 }
 
 /**
@@ -60,7 +100,18 @@ export function defaultTrackForSlot(
 ): Track | null {
   const ref = slot.objectiveRef;
   if (ref?.kind === "paper" || ref?.kind === "readingHabit") return "lit";
+  // plan/23 §1.1 — the new objective kinds. Prep for a meeting stays admin; a feedback block takes its task's track, else impl.
+  if (ref?.kind === "codebase") return "code";
+  if (ref?.kind === "workout") return "fitness";
+  if (ref?.kind === "meeting") return slot.type === "meeting" ? "meeting" : "admin";
+  if (ref?.kind === "feedback") return slot.assignedTaskIds?.length && context.taskCategory?.(slot.assignedTaskIds) === "admin" ? "admin" : "impl";
+  if (ref?.kind === "lifeTask") {
+    const area = context.taskArea?.(ref.id);
+    if (area && area in AREA_TRACK && AREA_TRACK[area]) return AREA_TRACK[area];
+    return context.taskCategory?.([ref.id]) === "admin" ? "admin" : null;
+  }
   if (ref?.kind === "checkpoint" || ref?.kind === "revisionQueue") return "course";
+  if (ref?.kind === "goal" && context.goalIsImplementation?.(ref.id, ref.milestoneId)) return "impl";
   const termKind = slot.courseId ? context.courseTermKind?.(slot.courseId) : undefined;
   if (termKind === "degree") return "degree";
   if (termKind === "semester") return "course";
@@ -87,7 +138,7 @@ export function resolveSlotTrack(
  * session unclassified. A session whose `trackSource` is "user" must never reach this: the person's
  * choice is not a rule's to overwrite (`backfillTrackFor` guards it).
  */
-export function trackFromLabel(session: Pick<PomodoroSession, "label" | "paperId" | "courseId">): Track | null {
+export function trackFromLabel(session: Pick<PomodoroSession, "label" | "paperId" | "courseId">, context: TrackContext = {}): Track | null {
   const label = (session.label ?? "").trim();
   if (/^IMPL\b/i.test(label)) return "impl";
   if (/^CODE\s*:/i.test(label)) return "code";
@@ -95,14 +146,15 @@ export function trackFromLabel(session: Pick<PomodoroSession, "label" | "paperId
   if (/^(TDS|MAD\s*\d*|BS)\b/i.test(label)) return "degree";
   if (/^gym\b/i.test(label)) return "fitness";
   if (/^(NGS|TA\s+Meeting)\b/i.test(label) || /^meet(ing)?\s+with\b/i.test(label)) return "meeting";
-  if (session.courseId) return "course";
+  // A course in a degree term is degree work (plan/23 §7.2), not coursework toward the research degree.
+  if (session.courseId) return context.courseTermKind?.(session.courseId) === "degree" ? "degree" : "course";
   return null;
 }
 
-export type BackfillRule = "impl-label" | "code-label" | "paper" | "degree-label" | "gym-label" | "meeting-label" | "course" | "none";
+export type BackfillRule = "impl-label" | "code-label" | "paper" | "degree-label" | "gym-label" | "meeting-label" | "course" | "degree-course" | "none";
 
 /** The rule `trackFromLabel` matched, for the backfill's per-rule counts (spec §12.1). */
-export function backfillRuleFor(session: Pick<PomodoroSession, "label" | "paperId" | "courseId">): BackfillRule {
+export function backfillRuleFor(session: Pick<PomodoroSession, "label" | "paperId" | "courseId">, context: TrackContext = {}): BackfillRule {
   const label = (session.label ?? "").trim();
   if (/^IMPL\b/i.test(label)) return "impl-label";
   if (/^CODE\s*:/i.test(label)) return "code-label";
@@ -110,7 +162,7 @@ export function backfillRuleFor(session: Pick<PomodoroSession, "label" | "paperI
   if (/^(TDS|MAD\s*\d*|BS)\b/i.test(label)) return "degree-label";
   if (/^gym\b/i.test(label)) return "gym-label";
   if (/^(NGS|TA\s+Meeting)\b/i.test(label) || /^meet(ing)?\s+with\b/i.test(label)) return "meeting-label";
-  if (session.courseId) return "course";
+  if (session.courseId) return context.courseTermKind?.(session.courseId) === "degree" ? "degree-course" : "course";
   return "none";
 }
 
@@ -118,9 +170,9 @@ export function backfillRuleFor(session: Pick<PomodoroSession, "label" | "paperI
  * What to write onto a session during the backfill, or null to leave it alone. Idempotent: a session
  * that already has a track (from the person, a block, or an earlier run) is never touched.
  */
-export function backfillTrackFor(session: Pick<PomodoroSession, "label" | "paperId" | "courseId" | "track" | "trackSource">): { track: Track; trackSource: "rule" } | null {
+export function backfillTrackFor(session: Pick<PomodoroSession, "label" | "paperId" | "courseId" | "track" | "trackSource">, context: TrackContext = {}): { track: Track; trackSource: "rule" } | null {
   if (session.track || session.trackSource === "user") return null;
-  const track = trackFromLabel(session);
+  const track = trackFromLabel(session, context);
   return track ? { track, trackSource: "rule" } : null;
 }
 

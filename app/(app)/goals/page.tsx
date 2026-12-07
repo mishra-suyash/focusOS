@@ -14,7 +14,9 @@ import { addDaysToKey, todayKey } from "@/lib/dates";
 import { createGoal, deleteGoal, updateGoal } from "@/lib/firestore";
 import { isGoalActiveForDate } from "@/lib/goals";
 import { BUILTIN_GOAL_TEMPLATES } from "@/lib/templates/builtin/goal-templates";
-import type { Course, Goal, GoalHorizon, GoalMilestone, NewGoal, ReviewCadence, Term } from "@/types";
+import type { Course, Goal, GoalHorizon, GoalMilestone, LifeArea, NewGoal, ReviewCadence, Term } from "@/types";
+
+const AREAS: LifeArea[] = ["research", "academics", "fitness", "degree", "personal", "admin"];
 
 const HORIZONS: GoalHorizon[] = ["week", "term", "break", "year", "phd"];
 const CADENCES: ReviewCadence[] = ["weekly", "monthly"];
@@ -167,6 +169,7 @@ function GoalForm({ terms, onCreate }: { terms: Term[]; onCreate: (goal: NewGoal
   const [definitionOfDone, setDefinitionOfDone] = useState("");
   const [targetHoursPerWeek, setTargetHoursPerWeek] = useState("");
   const [reviewCadence, setReviewCadence] = useState<ReviewCadence>("weekly");
+  const [area, setArea] = useState<LifeArea | "">("");
   const [saving, setSaving] = useState(false);
 
   async function submit(event: React.FormEvent) {
@@ -184,7 +187,8 @@ function GoalForm({ terms, onCreate }: { terms: Term[]; onCreate: (goal: NewGoal
         linked: { courseIds: [], paperIds: [], taskIds: [], goalIds: [] },
         targetHoursPerWeek: targetHoursPerWeek ? Number(targetHoursPerWeek) : undefined,
         status: "active",
-        reviewCadence
+        reviewCadence,
+        area: area || undefined
       });
       setTitle("");
       setWhy("");
@@ -235,6 +239,14 @@ function GoalForm({ terms, onCreate }: { terms: Term[]; onCreate: (goal: NewGoal
           {CADENCES.map((c) => (
             <option key={c} value={c}>
               {c} review
+            </option>
+          ))}
+        </select>
+        <select className="input" value={area} onChange={(e) => setArea(e.target.value as LifeArea | "")} aria-label="Area">
+          <option value="">No area</option>
+          {AREAS.map((item) => (
+            <option key={item} value={item}>
+              {item}
             </option>
           ))}
         </select>
@@ -296,12 +308,14 @@ function GoalCard({
           <p className="font-medium">{goal.title}</p>
           <p className="text-xs text-ink-500">
             {goal.horizon}
+            {goal.area ? ` · ${goal.area}` : ""}{goal.kind ? ` · ${goal.kind}` : ""}{goal.targetDate ? ` · by ${goal.targetDate}` : ""}
             {term ? ` · ${term.name}` : ""} · {goal.reviewCadence} review
             {!active ? " · not counting toward Workload today" : ""}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <select className="input py-1 text-xs" value={goal.status} onChange={(e) => onUpdate({ status: e.target.value as Goal["status"] })}>
+            {goal.status === "proposed" ? <option value="proposed">proposed</option> : null}
             <option value="active">active</option>
             <option value="paused">paused</option>
             <option value="achieved">achieved</option>
@@ -313,7 +327,15 @@ function GoalCard({
         </div>
       </div>
 
+      {goal.status === "proposed" ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md bg-amber-50 p-2 text-sm dark:bg-amber-900/20">
+          <span>{goal.source === "butler" ? "Butler suggested this goal." : "Suggested."} It counts for nothing until you accept it.</span>
+          <button className="btn-primary py-0.5 text-xs" onClick={() => onUpdate({ status: "active" })}>Accept</button>
+          <button className="btn-secondary py-0.5 text-xs" onClick={() => onUpdate({ status: "dropped" })}>Dismiss</button>
+        </div>
+      ) : null}
       <p className="text-sm text-ink-600 dark:text-ink-300">{goal.definitionOfDone}</p>
+      {goal.doneWhen ? <p className="text-xs text-ink-500">Done when: {goal.doneWhen}</p> : null}
       {goal.why ? <p className="text-xs text-ink-500">Why: {goal.why}</p> : null}
       {goal.targetHoursPerWeek ? <p className="text-xs text-ink-500">{goal.targetHoursPerWeek}h/week target</p> : null}
 

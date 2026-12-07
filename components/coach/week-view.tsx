@@ -19,7 +19,7 @@ const REASON_TEXT: Record<string, string> = {
 
 const longDate = (key: string) => new Date(`${key}T12:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 
-function GradeChip({ label, grade }: { label: string; grade: Grade }) {
+export function GradeChip({ label, grade }: { label: string; grade: Grade }) {
   const tooltip =
     grade.detail.length === 0
       ? "No rubric yet. The criteria (ledger §3 / butler-v3 §5) are set in Settings → Coach or over MCP (update_coach_settings)."
@@ -207,8 +207,8 @@ export function CoachWeek() {
           <span className="px-2 text-sm font-medium" data-testid="coach-week-label">{longDate(weekStart)} – {longDate(sunday)}{weekStart === thisMonday ? " (this week)" : ""}</span>
           <button className="btn-secondary px-2 py-1.5" onClick={() => { setWeekStart(addDaysToKey(weekStart, 7)); setEditing(null); }} disabled={weekStart >= addDaysToKey(thisMonday, 7)} aria-label="Next week"><ChevronRight className="h-4 w-4" /></button>
         </div>
-        <GradeChip label="PhD" grade={grades.phd} />
-        <GradeChip label="Life" grade={grades.life} />
+        {weekStart !== thisMonday ? <GradeChip label="PhD" grade={grades.phd} /> : null}
+        {weekStart !== thisMonday ? <GradeChip label="Life" grade={grades.life} /> : null}
       </div>
 
       {live?.status === "proposed" ? (

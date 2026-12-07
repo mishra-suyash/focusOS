@@ -25,10 +25,18 @@ import { sessionSlotDayKey } from "@/lib/dates";
 import { applyEarlyStart, earlyStartOffer, type EarlyStartVariant } from "@/lib/early-start";
 import { expandDotPaths, fitPlannedMinutes, paperPatch, taskPatch, withoutUndefined } from "@/lib/patches";
 import { sortedSlots, templateBlocks, validateSlots } from "@/lib/schedule";
+import { blockMirror, meetingDoc, type PlannedMeeting } from "@/lib/guide";
 import { trackRead, trackWrite } from "@/lib/usage";
 import type { PublicCatalog } from "@/lib/templates/schema";
 import type {
+  Checkin,
+  Codebase,
+  CodeModule,
+  CodeNote,
   CoachSettings,
+  SessionOutcome,
+  FeedbackItem,
+  Meeting,
   Track,
   WeeklyTargets,
   AiInsight,
@@ -1027,4 +1035,177 @@ export const q = { where, orderBy };
 
 export function mapDoc<T>(id: string, data: DocumentData) {
   return { id, ...data } as T;
+}
+
+
+// ---- plan/23 P2: Guide meetings ----
+
+/** Puts a block on a date (the person's own write, so the autosave's two-tab guard recognises it). `fallbackSlots` is the day as the app opens it, used only when the date was never saved. */
+export async function placeSlotOnDay(uid: string, dateKey: string, slot: ScheduleSlot, fallbackSlots: ScheduleSlot[]) {
+  const ref = doc(userCollection(uid, "dailySchedules"), dateKey);
+  const existing = await getDoc(ref);
+  trackRead(1);
+  const base = existing.exists() ? ((existing.data().slots as ScheduleSlot[] | undefined) ?? []) : fallbackSlots;
+  const slots = sortedSlots([...base, slot]);
+  const errors = validateSlots(slots);
+  if (errors.length > 0) throw new Error(errors.join(" "));
+  const updatedAt = now();
+  ownScheduleStamps.set(dateKey, updatedAt);
+  trackWrite();
+  await setDoc(ref, withoutUndefined({ dateKey, slots, createdAt: existing.exists() ? existing.data().createdAt : updatedAt, updatedAt }), { merge: true });
+}
+
+/** Rewrites one block of a saved day (e.g. a meeting block's mirrored agenda). A date never saved has nothing to mirror to. */
+export async function patchSlotOnDay(uid: string, dateKey: string, slotId: string, change: (slot: ScheduleSlot) => ScheduleSlot): Promise<boolean> {
+  const ref = doc(userCollection(uid, "dailySchedules"), dateKey);
+  const existing = await getDoc(ref);
+  trackRead(1);
+  const slots = existing.exists() ? ((existing.data().slots as ScheduleSlot[] | undefined) ?? []) : [];
+  if (!slots.some((slot) => slot.id === slotId)) return false;
+  const updatedAt = now();
+  ownScheduleStamps.set(dateKey, updatedAt);
+  trackWrite();
+  await updateDoc(ref, { slots: slots.map((slot) => (slot.id === slotId ? change(slot) : slot)), updatedAt });
+  return true;
+}
+
+export async function createMeeting(uid: string, meeting: Omit<Meeting, "id" | "createdAt" | "updatedAt">): Promise<string> {
+  trackWrite();
+  const ref = await addDoc(userCollection(uid, "meetings"), withoutUndefined(meetingDoc(meeting, now())));
+  return ref.id;
+}
+
+/** Saves a meeting and keeps its block's agenda/action items in step (the document is the source). */
+export async function updateMeeting(uid: string, meeting: Meeting, patch: Partial<Omit<Meeting, "id">>) {
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "meetings"), meeting.id), withoutUndefined({ ...patch, updatedAt: now() }));
+  const next = { ...meeting, ...patch };
+  if ((patch.agenda || patch.actionItems) && next.date && next.slotId) {
+    await patchSlotOnDay(uid, next.date, next.slotId, (slot) => ({ ...slot, meeting: blockMirror(next, slot.meeting) })).catch(() => false);
+  }
+}
+
+export async function deleteMeeting(uid: string, id: string) {
+  trackWrite();
+  await deleteDoc(doc(userCollection(uid, "meetings"), id));
+}
+
+export async function createFeedbackItem(uid: string, item: Pick<FeedbackItem, "meetingId" | "text" | "kind"> & Partial<FeedbackItem>): Promise<string> {
+  const at = now();
+  trackWrite();
+  const ref = await addDoc(
+    userCollection(uid, "feedbackItems"),
+    withoutUndefined({ from: "guide", status: "open", dueDate: null, linkedTaskIds: [], linkedGoalId: null, linkedPaperId: null, linkedCodebaseId: null, evidence: [], source: "user", confirmed: true, proposedStatus: null, ...item, createdAt: at, updatedAt: at })
+  );
+  return ref.id;
+}
+
+export async function updateFeedbackItem(uid: string, id: string, patch: Partial<Omit<FeedbackItem, "id">>) {
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "feedbackItems"), id), withoutUndefined({ ...patch, ...(patch.status === "addressed" ? { addressedAt: now() } : {}), updatedAt: now() }));
+}
+
+export async function deleteFeedbackItem(uid: string, id: string) {
+  trackWrite();
+  await deleteDoc(doc(userCollection(uid, "feedbackItems"), id));
+}
+
+/** The first-enable backfill (spec §4.4): deterministic ids, so a second run changes nothing. Returns how many it created. */
+export async function backfillGuideMeetings(uid: string, planned: PlannedMeeting[]): Promise<number> {
+  let created = 0;
+  for (const meeting of planned) {
+    const ref = doc(userCollection(uid, "meetings"), meeting.id);
+    const existing = await getDoc(ref);
+    trackRead(1);
+    if (existing.exists()) continue;
+    trackWrite();
+    await setDoc(ref, withoutUndefined(meetingDoc(meeting, now())));
+    created += 1;
+  }
+  return created;
+}
+
+/** What the guide backfill reads: every session whose label starts "Meet" (a prefix range, so no index) and the tasks. */
+export async function fetchGuideBackfillInputs(uid: string): Promise<{ sessions: PomodoroSession[]; tasks: Task[] }> {
+  const [sessions, tasks] = await Promise.all([
+    getDocs(query(userCollection(uid, "pomodoroSessions"), where("label", ">=", "Meet"), where("label", "<", "Meeu"))),
+    getDocs(userCollection(uid, "tasks"))
+  ]);
+  trackRead(sessions.size + tasks.size);
+  return { sessions: sessions.docs.map((item) => ({ id: item.id, ...item.data() }) as PomodoroSession), tasks: tasks.docs.map((item) => ({ id: item.id, ...item.data() }) as Task) };
+}
+
+// ---- plan/23 P3: check-in and weigh-in ----
+
+/** The morning check-in on `days/{date}.checkin`; fields left out are kept. */
+export async function saveCheckin(uid: string, date: string, checkin: Omit<Checkin, "source">) {
+  const fields: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(checkin)) if (value !== undefined) fields[`checkin.${key}`] = value;
+  fields["checkin.source"] = "user";
+  await saveDayFields(uid, date, fields);
+}
+
+/** A weigh-in entered by hand. OpenGym stays the source of truth: its next sync replaces this day's reading. */
+export async function saveManualWeighIn(uid: string, date: string, weightKg: number) {
+  trackWrite();
+  await setDoc(doc(userCollection(uid, "bodyMetrics"), date), { date, weightKg, source: "manual", syncedAt: now() });
+}
+
+// ---- plan/23 P4: code reading ----
+
+export async function createCodebase(uid: string, input: Pick<Codebase, "name"> & Partial<Pick<Codebase, "repoUrl" | "ref" | "goal">>): Promise<string> {
+  const at = now();
+  trackWrite();
+  const ref = await addDoc(userCollection(uid, "codebases"), withoutUndefined({ ...input, name: input.name.trim(), linkedPaperIds: [], status: "to_read", createdBy: "user", createdAt: at, updatedAt: at }));
+  return ref.id;
+}
+
+export async function updateCodebase(uid: string, id: string, patch: Partial<Omit<Codebase, "id">>) {
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "codebases"), id), withoutUndefined({ ...patch, updatedAt: now() }));
+}
+
+export async function deleteCodebase(uid: string, id: string) {
+  if (!db) return;
+  // The subcollections go with it: a module or note with no codebase is unreachable.
+  const [modules, notes] = await Promise.all([getDocs(collection(doc(userCollection(uid, "codebases"), id), "modules")), getDocs(collection(doc(userCollection(uid, "codebases"), id), "codeNotes"))]);
+  const batch = writeBatch(db);
+  for (const item of [...modules.docs, ...notes.docs]) batch.delete(item.ref);
+  batch.delete(doc(userCollection(uid, "codebases"), id));
+  trackWrite(modules.size + notes.size + 1);
+  await batch.commit();
+}
+
+export async function addCodeModule(uid: string, codebaseId: string, input: Pick<CodeModule, "path"> & Partial<Pick<CodeModule, "symbol" | "question">>): Promise<string> {
+  const at = now();
+  trackWrite();
+  const ref = await addDoc(collection(doc(userCollection(uid, "codebases"), codebaseId), "modules"), withoutUndefined({ ...input, path: input.path.trim(), status: "to_read", createdBy: "user", createdAt: at, updatedAt: at }));
+  return ref.id;
+}
+
+export async function updateCodeModule(uid: string, codebaseId: string, moduleId: string, patch: Partial<Omit<CodeModule, "id">>) {
+  trackWrite();
+  await updateDoc(doc(collection(doc(userCollection(uid, "codebases"), codebaseId), "modules"), moduleId), withoutUndefined({ ...patch, updatedAt: now() }));
+}
+
+export async function addCodeNote(uid: string, codebaseId: string, note: Pick<CodeNote, "kind" | "body"> & Partial<Pick<CodeNote, "moduleId" | "lineRef" | "permalink" | "sessionId">>): Promise<string> {
+  trackWrite();
+  const ref = await addDoc(collection(doc(userCollection(uid, "codebases"), codebaseId), "codeNotes"), withoutUndefined({ ...note, body: note.body.trim(), author: "user", createdAt: now() }));
+  return ref.id;
+}
+
+/** What a session or task produced (spec §5). A session's one-line finding is kept on the session as well as a finding note. */
+export async function setSessionOutcome(uid: string, sessionId: string, outcome: SessionOutcome | null) {
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "pomodoroSessions"), sessionId), { outcome: outcome ?? deleteField() });
+}
+
+export async function setTaskArtifact(uid: string, taskId: string, artifact: SessionOutcome | null) {
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "tasks"), taskId), { artifact: artifact ?? deleteField(), updatedAt: now() });
+}
+
+export async function setSessionFinding(uid: string, sessionId: string, finding: string) {
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "pomodoroSessions"), sessionId), { finding });
 }

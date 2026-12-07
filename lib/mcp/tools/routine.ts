@@ -24,6 +24,8 @@ import { getDay, parseISO } from "date-fns";
 import { addDaysToKey, weekDates } from "@/lib/dates";
 import { pushCalendar, runWrite } from "@/lib/mcp/activity";
 import { compact, fail, ok, type ToolContext } from "@/lib/mcp/context";
+import { openFeedbackForPrep } from "@/lib/mcp/guide-data";
+import { weekTargetGaps } from "@/lib/mcp/tools/coach";
 import { commitmentSlotsForDate, isFixedCommitment, isFixedCommitmentOccurrence, isTemplateDueOn } from "@/lib/recurring-tasks";
 import { DEFAULT_ROUTINE_BLOCKS, resyncRoutineOnDay, routineSlotsForDate } from "@/lib/routine";
 import { isFixedSlot, minutesFromTime, slotDuration } from "@/lib/schedule";
@@ -407,7 +409,7 @@ export function registerRoutineTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Material for a supervisor meeting",
       description:
-        "Everything since the last meeting (default: the last 7 days) worth putting on an agenda: paper passes finished (with any key points and the questions left open), notes marked question or critique, tasks finished, open high-priority and overdue tasks, and goal milestones due soon or overdue. Read-only and deterministic: draft the agenda from it in chat, then store it on the meeting block (update_block agenda) and turn agreed action items into tasks (create_task) and onto the block (update_block actionItems).",
+        "Everything since the last meeting (default: the last 7 days) worth putting on an agenda: paper passes finished (with any key points and the questions left open), notes marked question or critique, tasks finished, open high-priority and overdue tasks, and goal milestones due soon or overdue. With Guide meetings on it also lists openFeedback (the guide's points still open, oldest first) and weekTargetGaps (this week's targets still short). Read-only and deterministic: draft the agenda from it in chat, then store it on the meeting (update_meeting agenda, which mirrors onto its block; or update_block agenda while Guide meetings is off) and turn agreed action items into tasks (create_task) and onto the block (update_block actionItems).",
       inputSchema: z.object({ since: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     },
@@ -448,6 +450,9 @@ export function registerRoutineTools(server: McpServer, ctx: ToolContext) {
           questionsAndCritiques: notes,
           tasksDone: tasks.filter((task) => task.status === "done" && within(task.completedAt)).map((task) => task.title),
           openPriorities: open.filter((task) => task.priority === "high" || (task.dueDate && task.dueDate < frame.today)).map((task) => compact({ title: task.title, due: task.dueDate, overdue: task.dueDate && task.dueDate < frame.today ? true : undefined })),
+          // plan/23 §4.3 — with Guide meetings on, the feedback still open and the week's targets still short.
+          openFeedback: (await ctx.modules()).has("guideMeetings") ? await openFeedbackForPrep(ctx) : undefined,
+          weekTargetGaps: (await ctx.modules()).has("guideMeetings") ? await weekTargetGaps(ctx) : undefined,
           milestones: goals
             .filter((goal) => goal.status === "active")
             .flatMap((goal) => goal.milestones.filter((m) => !m.done && m.dueAt && m.dueAt.slice(0, 10) <= addDaysToKey(frame.today, 14)).map((m) => ({ goal: goal.title, milestone: m.title, due: m.dueAt!.slice(0, 10), overdue: m.dueAt!.slice(0, 10) < frame.today })))

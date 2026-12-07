@@ -11,6 +11,7 @@ import { isActivePaper } from "@/lib/papers";
 import { useCurrentMinute } from "@/hooks/use-current-minute";
 import { useEarlyStart } from "@/hooks/use-early-start";
 import { clearDayOff, updateTask } from "@/lib/firestore";
+import { CodeBlockHint } from "@/components/coach/code-block-hint";
 import { describeObjective, objectiveChipText, sittingStartArgs } from "@/lib/objectives";
 import { sittingRemainingMinutes, slotCoverageMinutes } from "@/lib/tracking";
 import { useReleaseSittings } from "@/hooks/use-release-sittings";
@@ -179,6 +180,7 @@ export function NowCard({
               )}
             </p>
           ) : null}
+          <CodeBlockHint slot={active} />
           <div className="mt-3 h-2 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
             <div className="h-full bg-amberline" style={{ width: `${slotProgressPercent(active, minute)}%` }} />
           </div>

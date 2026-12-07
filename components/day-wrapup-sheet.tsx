@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "@/components/auth-provider";
 import { InfoHint } from "@/components/info-hint";
+import { MeetingCaptureCard } from "@/components/guide/meeting-capture-card";
 import { UncoveredBlocksReview } from "@/components/uncovered-blocks-review";
 import { useDay } from "@/hooks/use-day";
 import { appendProposedSlotToSchedule, createTask, saveDayFields } from "@/lib/firestore";
@@ -123,6 +124,8 @@ export function DayWrapupSheet({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        <div className="mb-4 empty:hidden"><MeetingCaptureCard inWrapup /></div>
 
         <label className="mb-4 block">
           <span className="label mb-2 block">How focused did you feel? {focusRating}</span>

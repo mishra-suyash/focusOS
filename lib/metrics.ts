@@ -9,7 +9,9 @@ import { isScoredSitting } from "@/lib/gamify";
 import { addDaysToKey } from "@/lib/dates";
 import { isPhdFocusTrack, LOAD_EXCLUDED_TRACKS } from "@/lib/track";
 import { sittingPlannedMinutes } from "@/lib/tracking";
-import type { Day, Paper, PassState, PomodoroSession, ScheduleSlot, Track } from "@/types";
+import { energyRatings, sleepHoursOf, weight7dMean, wakeWithinAnchor } from "@/lib/body";
+import { guideMetricValues } from "@/lib/guide";
+import type { BodyMetric, Day, FeedbackItem, Meeting, Paper, PassState, PomodoroSession, ScheduleSlot, Task, Track, Workout } from "@/types";
 import type { ModuleId } from "@/lib/features";
 
 export const METRICS_VERSION = 1;
@@ -27,7 +29,7 @@ export interface MetricDef {
   /** Needs this module on; off → null with reason module_disabled. */
   module?: ModuleId;
   /** Source not built until a later phase (plan/23 §11) → null with reason not_built_yet. */
-  phase?: "P2" | "P3" | "P4";
+  phase?: never;
 }
 
 export const METRIC_DEFS: MetricDef[] = [
@@ -37,20 +39,20 @@ export const METRIC_DEFS: MetricDef[] = [
   { key: "lit", label: "Literature", group: "phd", unit: "min", definition: "lit minutes." },
   { key: "realPasses", label: "Real passes", group: "phd", unit: "count", definition: "Paper passes closed in the period with at least 3 key points/contributions and at least 5 minutes." },
   { key: "codeSessions", label: "Code sessions", group: "phd", unit: "count", definition: "Sessions with track code." },
-  { key: "implArtifacts", label: "Implementation artifacts", group: "phd", unit: "count", definition: "Sessions or tasks with an outcome.", phase: "P4" },
+  { key: "implArtifacts", label: "Implementation artifacts", group: "phd", unit: "count", definition: "Sessions with an outcome, plus tasks completed in the period that carry an artifact or an outcome." },
   { key: "adherence", label: "Adherence", group: "phd", unit: "ratio", definition: "phdFocus ÷ planned PhD sitting minutes (blocks rescheduled elsewhere excluded; today counts only sittings that have ended)." },
   { key: "firstStart", label: "First start", group: "phd", unit: "clock", definition: "Mean over days of the earliest session start (completedAt − minutes), local time, as minutes after midnight." },
-  { key: "guideMeetings", label: "Guide meetings held", group: "phd", unit: "count", definition: "Meetings with the guide held in the period.", module: "guideMeetings", phase: "P2" },
-  { key: "daysSinceGuide", label: "Days since guide", group: "phd", unit: "days", definition: "Days since the last guide meeting.", module: "guideMeetings", phase: "P2" },
-  { key: "feedbackOpen", label: "Open feedback", group: "phd", unit: "count", definition: "Confirmed feedback items still open.", module: "guideMeetings", phase: "P2" },
-  { key: "feedbackOldestOpenDays", label: "Oldest open feedback", group: "phd", unit: "days", definition: "Age of the oldest open feedback item.", module: "guideMeetings", phase: "P2" },
-  { key: "trainingSessions", label: "Training sessions", group: "life", unit: "count", definition: "OpenGym workouts finished.", phase: "P3" },
-  { key: "weighIns", label: "Weigh-ins", group: "life", unit: "count", definition: "Body-weight readings in the period.", phase: "P3" },
-  { key: "weight7dMean", label: "7-day mean weight", group: "life", unit: "kg", definition: "Mean of the last 7 days' weigh-ins.", phase: "P3" },
-  { key: "wakeLogged", label: "Wake times logged", group: "life", unit: "count", definition: "Days with a wake time.", phase: "P3" },
-  { key: "wakeWithinAnchor", label: "Wake within anchor", group: "life", unit: "count", definition: "Days with a wake time within ±30 minutes of the anchor.", phase: "P3" },
-  { key: "sleepHoursMean", label: "Sleep hours", group: "life", unit: "hours", definition: "Mean of sleepHours.", phase: "P3" },
-  { key: "energyMean", label: "Energy", group: "life", unit: "rating", definition: "Mean of the evening energy ratings (Day.review.energyRating)." },
+  { key: "guideMeetings", label: "Guide meetings held", group: "phd", unit: "count", definition: "Meetings with the guide held in the period.", module: "guideMeetings" },
+  { key: "daysSinceGuide", label: "Days since guide", group: "phd", unit: "days", definition: "Days since the last guide meeting.", module: "guideMeetings" },
+  { key: "feedbackOpen", label: "Open feedback", group: "phd", unit: "count", definition: "Confirmed feedback items still open.", module: "guideMeetings" },
+  { key: "feedbackOldestOpenDays", label: "Oldest open feedback", group: "phd", unit: "days", definition: "Age of the oldest open feedback item.", module: "guideMeetings" },
+  { key: "trainingSessions", label: "Training sessions", group: "life", unit: "count", definition: "OpenGym workouts finished." },
+  { key: "weighIns", label: "Weigh-ins", group: "life", unit: "count", definition: "Body-weight readings in the period." },
+  { key: "weight7dMean", label: "7-day mean weight", group: "life", unit: "kg", definition: "Mean of the last 7 days' weigh-ins." },
+  { key: "wakeLogged", label: "Wake times logged", group: "life", unit: "count", definition: "Days with a wake time." },
+  { key: "wakeWithinAnchor", label: "Wake within anchor", group: "life", unit: "count", definition: "Days with a wake time within ±30 minutes of the anchor." },
+  { key: "sleepHoursMean", label: "Sleep hours", group: "life", unit: "hours", definition: "Mean of sleepHours." },
+  { key: "energyMean", label: "Energy", group: "life", unit: "rating", definition: "Mean of every energy rating in the period: the morning check-in (energyAM) and the evening review (energyRating)." },
   { key: "restDays", label: "Rest days", group: "life", unit: "count", definition: "Completed days with phdFocus ≤ 120 minutes, or a day off." },
   { key: "degreeMinutes", label: "Degree", group: "life", unit: "min", definition: "Σ minutes with track degree." },
   { key: "toolingMinutes", label: "Tooling", group: "life", unit: "min", definition: "Σ minutes with track tooling (FocusOS/OpenGym development)." },
@@ -72,7 +74,7 @@ export interface MetricValue {
 
 export interface MetricInputs {
   /** Every logged session; non-work modes are ignored here. */
-  sessions: Pick<PomodoroSession, "mode" | "minutes" | "completedAt" | "track" | "dayKey" | "slotId" | "slotDateKey">[];
+  sessions: Pick<PomodoroSession, "mode" | "minutes" | "completedAt" | "track" | "dayKey" | "slotId" | "slotDateKey" | "outcome" | "codebaseId" | "moduleId">[];
   /** The day a session counts for (`dayFrame.sessionDay` on the server, `sessionDayKey` in the app). */
   sessionDay: (session: { dayKey?: string; completedAt: string }) => string;
   /** Minutes past local midnight of an ISO instant. */
@@ -80,9 +82,19 @@ export interface MetricInputs {
   /** The local day an ISO instant falls on (`dayFrame.at`). */
   dayOf: (iso: string) => string;
   schedules: { dateKey: string; slots: Pick<ScheduleSlot, "id" | "type" | "noFocus" | "startTime" | "endTime" | "plannedMinutes" | "status" | "tentative" | "rescheduledTo" | "track">[] }[];
-  days: Pick<Day, "date" | "dayOff" | "review">[];
+  days: Pick<Day, "date" | "dayOff" | "review" | "checkin">[];
   papers: Pick<Paper, "pass1" | "pass2" | "pass3">[];
   modules: ReadonlySet<ModuleId>;
+  /** Tasks, for `implArtifacts` (a completed task with an artifact or an outcome counts). */
+  tasks?: Pick<Task, "completedAt" | "artifact" | "outcome">[];
+  /** plan/23 §6 — OpenGym's mirrors. `bodySynced` is false until a sync has ever run: then training and weigh-in figures are unknown, not zero. */
+  workouts?: Workout[];
+  bodyMetrics?: BodyMetric[];
+  bodySynced?: boolean;
+  /** "HH:mm" the wake time is measured against (Coach settings). */
+  wakeAnchor?: string;
+  /** Guide meetings and their feedback (plan/23 §4); only read while that module is on. */
+  guide?: { meetings: Meeting[]; feedback: FeedbackItem[] };
   /** The logical day (`Workload` day) and the schedule date/minute the clock is on; for "completed day" and "sittings that have ended". */
   today: string;
   scheduleDay: string;
@@ -156,6 +168,12 @@ export function computeMetrics(inputs: MetricInputs, from: string, to: string, k
       case "lit":
         out[key] = { value: lit };
         break;
+      case "implArtifacts": {
+        const fromSessions = inputs.sessions.filter((s) => s.mode === "work" && s.outcome && inputs.sessionDay(s) >= from && inputs.sessionDay(s) <= to).length;
+        const fromTasks = (inputs.tasks ?? []).filter((t) => t.completedAt && inputs.dayOf(t.completedAt) >= from && inputs.dayOf(t.completedAt) <= to && (t.artifact || (t.outcome ?? "").trim())).length;
+        out[key] = { value: fromSessions + fromTasks };
+        break;
+      }
       case "codeSessions":
         out[key] = { value: inputs.sessions.filter((s) => s.mode === "work" && s.track === "code" && inputs.sessionDay(s) >= from && inputs.sessionDay(s) <= to).length };
         break;
@@ -199,8 +217,30 @@ export function computeMetrics(inputs: MetricInputs, from: string, to: string, k
         out[key] = values.length ? { value: Math.round(values.reduce((a, b) => a + b, 0) / values.length) } : unavailable("no_data");
         break;
       }
+      case "trainingSessions":
+        out[key] = inputs.bodySynced ? { value: (inputs.workouts ?? []).filter((w) => w.date >= from && w.date <= to).length } : unavailable("no_data");
+        break;
+      case "weighIns":
+        out[key] = inputs.bodySynced ? { value: (inputs.bodyMetrics ?? []).filter((m) => m.date >= from && m.date <= to).length } : unavailable("no_data");
+        break;
+      case "weight7dMean": {
+        const mean = inputs.bodySynced ? weight7dMean(inputs.bodyMetrics ?? [], to) : null;
+        out[key] = mean === null ? unavailable("no_data") : { value: mean };
+        break;
+      }
+      case "wakeLogged":
+        out[key] = { value: inputs.days.filter((d) => d.date >= from && d.date <= to && d.checkin?.wakeTime).length };
+        break;
+      case "wakeWithinAnchor":
+        out[key] = inputs.wakeAnchor ? { value: inputs.days.filter((d) => d.date >= from && d.date <= to && wakeWithinAnchor(d.checkin?.wakeTime, inputs.wakeAnchor!)).length } : unavailable("no_data");
+        break;
+      case "sleepHoursMean": {
+        const hours = inputs.days.filter((d) => d.date >= from && d.date <= to).map((d) => sleepHoursOf(d.checkin)).filter((v): v is number => v !== null);
+        out[key] = hours.length ? { value: Number((hours.reduce((a, b) => a + b, 0) / hours.length).toFixed(2)) } : unavailable("no_data");
+        break;
+      }
       case "energyMean": {
-        const ratings = inputs.days.filter((d) => d.date >= from && d.date <= to && typeof d.review?.energyRating === "number").map((d) => d.review!.energyRating!);
+        const ratings = inputs.days.filter((d) => d.date >= from && d.date <= to).flatMap((d) => energyRatings(d));
         out[key] = ratings.length ? { value: Number((ratings.reduce((a, b) => a + b, 0) / ratings.length).toFixed(2)) } : unavailable("no_data");
         break;
       }
@@ -212,6 +252,15 @@ export function computeMetrics(inputs: MetricInputs, from: string, to: string, k
           if (off.has(day) || minutesWhere(inputs, day, day, (track) => isPhdFocusTrack(track)) <= 120) count += 1;
         }
         out[key] = { value: count };
+        break;
+      }
+      case "guideMeetings":
+      case "daysSinceGuide":
+      case "feedbackOpen":
+      case "feedbackOldestOpenDays": {
+        const guide = inputs.guide ? guideMetricValues(inputs.guide.meetings, inputs.guide.feedback, from, to, inputs.today, inputs.dayOf) : null;
+        const value = guide ? guide[key] : null;
+        out[key] = value === null || value === undefined ? unavailable("no_data") : { value };
         break;
       }
       case "degreeMinutes":

@@ -8,6 +8,7 @@ import { useUserCollection } from "@/hooks/use-user-collection";
 import { scheduleDayKey, sessionSlotDayKey } from "@/lib/dates";
 import { isScoredSitting } from "@/lib/gamify";
 import { saveDailySchedule, subscribeDoc } from "@/lib/firestore";
+import { MISS_REASONS, type MissReasonId } from "@/lib/miss-reasons";
 import { currentMinute, isLockedSlot, minutesFromTime, sortedSlots } from "@/lib/schedule";
 import { MINUTES_PER_DAY } from "@/lib/timeline";
 import { pastBlockOutcome, sittingPlannedMinutes, slotCoverageMinutes } from "@/lib/tracking";
@@ -106,6 +107,22 @@ export function UncoveredBlocksReview({
     }
   }
 
+  /** plan/23 §10 (A1) — why it didn't happen, kept on the block as soon as it is picked (a skip afterwards keeps it). */
+  async function setMissReason(slotId: string, reason: MissReasonId | "") {
+    if (!user || !schedule) return;
+    setSaving(slotId);
+    try {
+      const slots = schedule.slots.map((slot) => {
+        if (slot.id !== slotId) return slot;
+        const { missReason: _previous, ...rest } = slot;
+        return reason ? { ...rest, missReason: { reason, at: new Date().toISOString() } } : rest;
+      });
+      await saveDailySchedule(user.uid, { dateKey: schedule.dateKey, templateId: schedule.templateId, slots });
+    } finally {
+      setSaving(null);
+    }
+  }
+
   const butlerBody =
     butlerAsks.length > 0 ? (
       <div className="mb-4">
@@ -153,7 +170,11 @@ export function UncoveredBlocksReview({
                 return label ? <span className={`ml-2 text-xs ${label.tone}`}>{label.text}</span> : null;
               })()}
             </span>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select className="input w-auto py-1 text-xs" aria-label={`Why wasn't ${slot.title} done?`} value={slot.missReason?.reason ?? ""} disabled={saving === slot.id} onChange={(event) => void setMissReason(slot.id, event.target.value as MissReasonId | "")}>
+                <option value="">Why?</option>
+                {MISS_REASONS.map((reason) => <option key={reason.id} value={reason.id}>{reason.label}</option>)}
+              </select>
               <button
                 className="btn-secondary py-1 text-xs"
                 disabled={saving === slot.id}

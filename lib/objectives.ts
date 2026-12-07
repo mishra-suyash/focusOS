@@ -119,6 +119,12 @@ export function describeObjective(slot: ScheduleSlot, ctx: ObjectiveContext): Ob
         ? { label: "Reading · next up", detail: `${PASS_LABELS[pick.passNo]}: ${cleanPaperTitle(pick.paper)}`, href: pick.paper.fileId ? `/read/${pick.paper.id}` : `/papers/${pick.paper.id}`, attribution: {} }
         : { label: "Reading · pick at start", attribution: {} };
     }
+    // plan/23 §10 — the Coach and Guide entities: a chip that opens the matching sub-tab.
+    if (ref.kind === "meeting") return { label: slot.type === "meeting" ? "Meeting" : "Meeting prep", href: "/guide", attribution: {} };
+    if (ref.kind === "feedback") return { label: "Guide feedback", href: "/guide", attribution: {} };
+    if (ref.kind === "codebase") return { label: "Code reading", href: "/coach?tab=code", attribution: {} };
+    if (ref.kind === "workout") return { label: "Workout", detail: ref.routineName, href: "/coach?tab=body", attribution: {} };
+    if (ref.kind === "lifeTask") return { label: "Task", href: "/coach?tab=admin", attribution: { taskId: ref.id } };
     // revisionQueue — the spaced-repetition queue itself, which has no per-item reference: the block
     // is "work the queue", and which items come up is decided at review time, not planning time.
     return { label: "Spaced repetition", href: "/review", attribution: {} };

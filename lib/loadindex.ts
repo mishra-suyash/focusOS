@@ -1,4 +1,5 @@
 import { getDay, parseISO } from "date-fns";
+import { degreeCourseIds } from "@/lib/terms";
 import { isModuleEnabled } from "@/lib/features";
 import { isGoalActiveForDate } from "@/lib/goals";
 import type { PlannedWork } from "@/lib/planned-work";
@@ -88,9 +89,11 @@ export function computeRequiredMinutes(inputs: LoadIndexInputs): number {
   const daysInWeek = inputs.workingDaysOfWeek?.length || 7;
   const net = (share: number, booked: number) => Math.max(0, share - booked);
   const revision = net(inputs.revisionDueCount * MINUTES_PER_REVISION, planned.revisionQueue);
-  const prep = inputs.checkpoints.reduce((sum, checkpoint) => sum + net(checkpointPrepShare(checkpoint, inputs.todayKey), planned.byCheckpoint[checkpoint.id] ?? 0), 0);
+  // plan/23 §7.2 — degree-term courses are reported apart from the PhD plan: no prep share, no weekly share.
+  const degree = degreeCourseIds(inputs.courses, inputs.terms ?? []);
+  const prep = inputs.checkpoints.filter((checkpoint) => !degree.has(checkpoint.courseId)).reduce((sum, checkpoint) => sum + net(checkpointPrepShare(checkpoint, inputs.todayKey), planned.byCheckpoint[checkpoint.id] ?? 0), 0);
   const courses = inputs.courses
-    .filter((course) => isCourseLive(course, inputs.todayKey))
+    .filter((course) => isCourseLive(course, inputs.todayKey) && !degree.has(course.id))
     .reduce((sum, course) => sum + net((course.targetMinutesPerWeek ?? 0) / daysInWeek, planned.byCourseRevision[course.id] ?? 0), 0);
   const goals = (inputs.goals ?? [])
     .filter((goal) => isGoalActiveForDate(goal, inputs.terms ?? [], inputs.todayKey) && goal.targetHoursPerWeek)

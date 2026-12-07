@@ -16,7 +16,7 @@ import { computeCourseCoverage, computeDebtHours, daysSinceCatchUpClear, loadInd
 import { computeDayReadout, formatDayReadout, isScoredSitting } from "@/lib/gamify";
 import { isLoadExcluded } from "@/lib/track";
 import { compact, fail, isPlainId, ok, paginate, requireModule, type ToolContext } from "@/lib/mcp/context";
-import { dayAsOpened } from "@/lib/mcp/day";
+import { dayAsOpened, trackContextFor } from "@/lib/mcp/day";
 import { blocksView, courseView, nextReadingLabel, paperView, proposalView, taskOrder, taskView } from "@/lib/mcp/views";
 import { proposalState } from "@/lib/proposals";
 import { isOpenTask, taskState } from "@/lib/tasks";
@@ -28,6 +28,8 @@ import { buildReviewQueue, DEFAULT_MAX_REVISION_MINUTES_PER_DAY, DEFAULT_MAX_REV
 import { getActiveSlot, getNextSlot, minutesFromTime, slotDuration, sortedSlots } from "@/lib/schedule";
 import { pastBlockOutcome, sittingPlannedMinutes, slotCoverageMinutes } from "@/lib/tracking";
 import { getActiveTerm } from "@/lib/terms";
+import { guideOverview } from "@/lib/mcp/guide-data";
+import { coachOverview, degreeAdmin } from "@/lib/mcp/tools/coach";
 import { computeWorkloadPace, paceBandLabels, type WorkloadPace } from "@/lib/workload-pace";
 import { sittingBounds } from "@/lib/timeline";
 import type {
@@ -64,6 +66,7 @@ function dayView(day: Day | null | undefined) {
     dayOff: day.dayOff,
     session: day.session,
     review: day.review,
+    checkin: day.checkin,
     brief: day.brief,
     dayBrief: day.dayBrief ? { markdown: day.dayBrief.markdown, source: day.dayBrief.source, updatedAt: day.dayBrief.updatedAt } : undefined,
     rollup: day.rollup ? compact({ summary: day.rollup.summary, improvements: day.rollup.improvements, proposedTasks: day.rollup.proposedTasks, proposedSlots: day.rollup.proposedSlots }) : undefined,
@@ -219,9 +222,12 @@ export async function buildOverview(ctx: ToolContext, date?: string) {
     sittingBounds: sittingBounds(settings),
     dayShape: settings.dayShape ? { ...settings.dayShape, note: "Deep work goes only in deep windows; light work (admin, revision) in light windows first; no work outside them." } : undefined,
     enabledModules: [...modules],
+    guide: modules.has("guideMeetings") ? await guideOverview(ctx) : undefined,
+    coach: modules.has("coach") ? await coachOverview(ctx) : undefined,
+    degreeDeadlines14d: modules.has("coach") && terms.some((term) => term.kind === "degree") ? (await degreeAdmin(ctx, 14)).degree : undefined,
     dayOff: clockDayDoc?.dayOff ?? workload.day?.dayOff,
     pendingProposals: proposalsToday.length > 0 ? proposalsToday.map((proposal) => proposalView(proposal, { scheduleDay: frame.scheduleDay, minute })) : undefined,
-    blocks: slots.length > 0 ? blocksView(slots, { dateKey: scheduleDay, scheduleDay: frame.scheduleDay, minute, sessionsOnDate: sessionsOn(sessions, scheduleDay, frame.slotDay), nextReading: nextReadingLabel(papers, today) }) : "No plan saved for this date yet (the app shows only its classes, commitments and routine until something is added).",
+    blocks: slots.length > 0 ? blocksView(slots, { dateKey: scheduleDay, scheduleDay: frame.scheduleDay, minute, sessionsOnDate: sessionsOn(sessions, scheduleDay, frame.slotDay), nextReading: nextReadingLabel(papers, today), trackContext: await trackContextFor(ctx) }) : "No plan saved for this date yet (the app shows only its classes, commitments and routine until something is added).",
     workload: modules.has("workload")
       ? {
           ...workload.snapshot,
@@ -328,9 +334,15 @@ const COLLECTIONS = [
   "integrations",
   "googleCalendarLinks",
   "mcpActivity",
-  "weeklyTargets"
+  "weeklyTargets",
+  "meetings",
+  "feedbackItems",
+  "workouts",
+  "bodyMetrics",
+  "trainingPlan",
+  "codebases"
 ] as const;
-const SUBCOLLECTIONS = { checkpoints: "courses", classLogs: "courses", notes: "papers", annotations: "papers" } as const;
+const SUBCOLLECTIONS = { checkpoints: "courses", classLogs: "courses", notes: "papers", annotations: "papers", modules: "codebases", codeNotes: "codebases" } as const;
 
 /** Never handed out, even through the escape hatch: Google's incremental-sync cursors. */
 function scrub(name: string, data: Record<string, unknown>) {
@@ -440,7 +452,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
           date: key,
           readOnly: key < frame.today || Boolean(day?.closedAt || day?.session?.endedAt) ? "Past or closed day: read-only through this connection." : undefined,
           savedSchedule: schedule ? undefined : "Nothing saved for this date yet; the blocks below are its classes, commitments and routine, as the app shows them.",
-          blocks: blocksView(opened, { dateKey: key, scheduleDay: frame.scheduleDay, minute: frame.minute, sessionsOnDate: onDate, nextReading: nextReadingLabel(await ctx.list<Paper>("papers"), frame.today) }).map((block) => (saved.has(block.slotId as string) || !schedule ? block : { ...block, notYetSaved: true })),
+          blocks: blocksView(opened, { dateKey: key, scheduleDay: frame.scheduleDay, minute: frame.minute, sessionsOnDate: onDate, nextReading: nextReadingLabel(await ctx.list<Paper>("papers"), frame.today), trackContext: await trackContextFor(ctx) }).map((block) => (saved.has(block.slotId as string) || !schedule ? block : { ...block, notYetSaved: true })),
           // plan/21 F1 — suggestions for this date, every status: not part of the plan above.
           proposals: proposals.length > 0 ? proposals.sort((a, b) => a.slot.startTime.localeCompare(b.slot.startTime)).map((proposal) => proposalView(proposal, { scheduleDay: frame.scheduleDay, minute: frame.minute })) : undefined,
           day: dayView(day),
@@ -476,8 +488,9 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
       ]);
       const papers = await ctx.list<Paper>("papers");
       const nextReading = nextReadingLabel(papers, frame.today);
+      const trackContext = await trackContextFor(ctx);
       const cap = settings.maxSittingsPerDay ?? DEFAULT_MAX_SITTINGS_PER_DAY;
-      const views = dates.map((d, i) => blocksView(schedules[i], { dateKey: d, scheduleDay: frame.scheduleDay, minute: frame.minute, sessionsOnDate: sessionsOn(sessions, d, frame.slotDay), nextReading }).map((b) => compact({ ...b, note: undefined })));
+      const views = dates.map((d, i) => blocksView(schedules[i], { dateKey: d, scheduleDay: frame.scheduleDay, minute: frame.minute, sessionsOnDate: sessionsOn(sessions, d, frame.slotDay), nextReading, trackContext }).map((b) => compact({ ...b, note: undefined })));
       // The routine repeats every day; in compact mode it is listed once, with the days it's on.
       const routineKey = (b: { slotId: string; startTime: string; endTime: string }) => `${b.slotId}|${b.startTime}|${b.endTime}`;
       const routine = new Map<string, { title?: string; time: string; days: string[] }>();
@@ -502,6 +515,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
             compact({
               date: d,
               dayOff: days[i]?.dayOff,
+              checkin: days[i]?.checkin,
               sittings: sittingCounts[i] || undefined,
               overSittingCap: sittingCounts[i] > cap ? `${sittingCounts[i]} sittings is over the sustainable ${cap} a day.` : undefined,
               blocks: compactView ? views[i].filter((b) => !b.slotId?.startsWith("routine-") && b.slotId !== "weekly-planning") : views[i]
@@ -626,25 +640,25 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
 
   server.registerTool(
     "list_goals",
-    { title: "List goals", description: "Goals with milestones, horizon, weekly hours target, linked courses, and linked papers (papers whose reading counts toward the goal; link one with update_paper goalId). Defaults to active; status: active | paused | achieved | dropped | all.", inputSchema: z.object({ status: z.enum(["active", "paused", "achieved", "dropped", "all"]).optional() }), annotations: READ },
+    { title: "List goals", description: "Goals with milestones, horizon, weekly hours target, linked courses, and linked papers (papers whose reading counts toward the goal; link one with update_paper goalId). Defaults to active; status: active | proposed (Butler's suggestions waiting for the person) | paused | achieved | dropped | all. Each goal may carry an area (research, academics, fitness, degree, personal, admin), kind (long or short), parentGoalId, targetDate and doneWhen.", inputSchema: z.object({ status: z.enum(["active", "proposed", "paused", "achieved", "dropped", "all"]).optional() }), annotations: READ },
     async ({ status = "active" }) => {
       const blocked = await requireModule(ctx, "goals", "Goals");
       if (blocked) return blocked;
       const [goals, papers] = await Promise.all([ctx.list<Goal>("goals"), ctx.list<Paper>("papers")]);
       // Papers whose reading counts toward the goal (Paper.goalId, set with update_paper).
       const linkedPapers = (goalId: string) => papers.filter((p) => p.goalId === goalId).map((p) => ({ id: p.id, title: cleanPaperTitle(p) }));
-      return ok(goals.filter((g) => status === "all" || g.status === status).map((g) => compact({ id: g.id, title: g.title, status: g.status, horizon: g.horizon, termId: g.termId, why: g.why, definitionOfDone: g.definitionOfDone, targetHoursPerWeek: g.targetHoursPerWeek, milestones: g.milestones, linkedCourseIds: g.linked?.courseIds, linkedPapers: linkedPapers(g.id), reviewCadence: g.reviewCadence, lastReviewedAt: g.lastReviewedAt })));
+      return ok(goals.filter((g) => status === "all" || g.status === status).map((g) => compact({ id: g.id, title: g.title, status: g.status, horizon: g.horizon, termId: g.termId, why: g.why, definitionOfDone: g.definitionOfDone, targetHoursPerWeek: g.targetHoursPerWeek, milestones: g.milestones, linkedCourseIds: g.linked?.courseIds, linkedPapers: linkedPapers(g.id), reviewCadence: g.reviewCadence, lastReviewedAt: g.lastReviewedAt, area: g.area, kind: g.kind, parentGoalId: g.parentGoalId, targetDate: g.targetDate, doneWhen: g.doneWhen, source: g.source === "butler" ? "butler" : undefined })));
     }
   );
 
   server.registerTool(
     "list_terms",
-    { title: "List terms", description: "Semesters and breaks, newest first, marking the one that covers today.", inputSchema: z.object({}), annotations: READ },
+    { title: "List terms", description: "Semesters, breaks and degree terms, newest first, marking the one that covers today. A degree term (kind degree) runs alongside the others: it is never `current`, and `concurrent: true` marks the ones covering today.", inputSchema: z.object({}), annotations: READ },
     async () => {
       const frame = await ctx.frame();
       const terms = await ctx.list<Term>("terms");
       const current = getActiveTerm(terms, frame.today);
-      return ok(terms.sort((a, b) => b.startDate.localeCompare(a.startDate)).map((t) => compact({ id: t.id, name: t.name, kind: t.kind, startDate: t.startDate, endDate: t.endDate, current: t.id === current?.id ? true : undefined })));
+      return ok(terms.sort((a, b) => b.startDate.localeCompare(a.startDate)).map((t) => compact({ id: t.id, name: t.name, kind: t.kind, startDate: t.startDate, endDate: t.endDate, current: t.id === current?.id ? true : undefined, concurrent: t.kind === "degree" && t.startDate <= frame.today && frame.today <= t.endDate ? true : undefined })));
     }
   );
 
@@ -760,7 +774,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
     "read_collection",
     {
       title: "Read raw documents",
-      description: `The escape hatch: raw documents from one of the person's collections, paginated by document id. Use the other tools first; this has no derived values. Collections: ${COLLECTIONS.join(", ")}. Subcollections (need parentId): checkpoints and classLogs (a course id), notes and annotations (a paper id).`,
+      description: `The escape hatch: raw documents from one of the person's collections, paginated by document id. Use the other tools first; this has no derived values. Collections: ${COLLECTIONS.join(", ")}. Subcollections (need parentId): checkpoints and classLogs (a course id), notes and annotations (a paper id), modules and codeNotes (a codebase id).`,
       inputSchema: z.object({
         name: z.enum([...COLLECTIONS, ...(Object.keys(SUBCOLLECTIONS) as (keyof typeof SUBCOLLECTIONS)[])]),
         parentId: z.string().optional(),

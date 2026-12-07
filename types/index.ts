@@ -7,7 +7,7 @@ export type TimerMode = "work" | "short_break" | "long_break";
 export type ScheduleSlotType = "deep_work" | "reading" | "meal" | "free" | "admin" | "break" | "commute" | "sleep" | "gym" | "class" | "custom" | "external" | "meeting";
 export type ScheduleSlotStatus = "upcoming" | "active" | "completed" | "skipped";
 export type CourseStatus = "active" | "completed" | "dropped";
-export type TermKind = "semester" | "break" | "none";
+export type TermKind = "semester" | "break" | "none" | "degree";
 export type ClassAttendance = "attended" | "missed" | "cancelled" | "self_study";
 export type TopicStatus = "active" | "retired";
 export type CheckpointType = "quiz" | "lab" | "assignment" | "midsem" | "endsem" | "presentation" | "other";
@@ -212,6 +212,10 @@ export interface Task {
   doneWhen?: string;
   /** plan/21 F5 — what finishing produced (a note or a link), given when it's completed. */
   outcome?: string;
+  /** plan/23 §5 (B4) — a structured artifact (file, commit, link, number). `outcome` above is the older free-text one; `implArtifacts` counts both. */
+  artifact?: SessionOutcome;
+  /** plan/23 §7.3 — which part of life this task belongs to. Absent = unassigned. */
+  area?: LifeArea;
   /** plan/21 F3 — who created it. Absent = the person. Set at creation and never changed. */
   source?: ItemSource;
   createdAt: string;
@@ -282,6 +286,13 @@ export interface PomodoroSession {
   /** plan/23 §1.1 — copied from the block when the session starts; `set_session_track` / the backfill set it otherwise. */
   track?: Track;
   trackSource?: TrackSource;
+  /** plan/23 §5 (B4) — what an IMPL or CODE session produced; counts as an implementation artifact. */
+  outcome?: SessionOutcome;
+  /** plan/23 §5 — the one-line finding asked for when a code block's timer ends. */
+  finding?: string;
+  /** The code module this session read (plan/23 §5), copied from the block's codebase objective. */
+  codebaseId?: string;
+  moduleId?: string;
 }
 
 /**
@@ -298,7 +309,17 @@ export type SlotObjectiveRef =
   | { kind: "goal"; id: string; milestoneId?: string }
   | { kind: "revisionQueue" }
   /** plan/17 §5.1 — an *open* reading sitting: the time is planned, the paper is chosen when it starts. */
-  | { kind: "readingHabit" };
+  | { kind: "readingHabit" }
+  /** plan/23 §1.2 — prep for, or the meeting itself. Needs the guideMeetings module on to be created. */
+  | { kind: "meeting"; id: string }
+  /** plan/23 §1.2 — work that addresses a guide feedback item. Needs guideMeetings on to be created. */
+  | { kind: "feedback"; id: string }
+  /** plan/23 §1.2 — a code-reading sitting on a codebase, optionally one module of it. */
+  | { kind: "codebase"; id: string; moduleId?: string }
+  /** plan/23 §1.2 — a gym block's workout, from OpenGym's plan (`routineRef` "opengym:<routineId>"). */
+  | { kind: "workout"; routineRef: string; routineName?: string }
+  /** plan/23 §1.2 — a degree/admin task sitting. */
+  | { kind: "lifeTask"; id: string };
 
 export interface ScheduleSlot {
   id: string;
@@ -350,6 +371,10 @@ export interface ScheduleSlot {
    *  never blocks anything else: overlaps with it are allowed (`validateSlots`), planning and free-time
    *  counts ignore it (`placeInWindow`, `coveredMinutesInWindow`), and the editor lets blocks land on
    *  it. Clear it once the time is confirmed. */
+  /** plan/23 §6 — the OpenGym workout this gym block was matched to. */
+  workoutId?: string;
+  /** plan/23 §10 (A1) — why a planned block didn't happen, asked in the wrap-up. */
+  missReason?: { reason: "sick" | "tired" | "overran" | "unplanned" | "other"; note?: string; at: string };
   tentative?: boolean;
   /** A one-off meeting (`type: "meeting"`): who's in it and, while its time isn't fixed, the part of
    *  the day it's expected in. Not a scored sitting: nobody runs a focus timer through a meeting. */
@@ -1000,6 +1025,8 @@ export interface Day {
   session?: DaySession;
   pinnedTaskIds: string[];
   scratchpad?: string;
+  /** plan/23 §7.1 (A2) — the morning check-in. The evening `review` stays as it was. */
+  checkin?: Checkin;
   review?: DayReview;
   loadIndex?: LoadIndexSnapshot;
   brief?: MorningBrief;
@@ -1038,7 +1065,10 @@ export interface Day {
 }
 
 export type GoalHorizon = "week" | "term" | "break" | "year" | "phd";
-export type GoalStatus = "active" | "paused" | "achieved" | "dropped";
+/** `proposed` (plan/23 §7.3): Butler suggested it; it counts for nothing until the person accepts. */
+export type GoalStatus = "active" | "paused" | "achieved" | "dropped" | "proposed";
+/** plan/23 §7.3 — which part of life a task or goal belongs to. */
+export type LifeArea = "research" | "academics" | "fitness" | "degree" | "personal" | "admin";
 export type ReviewCadence = "weekly" | "monthly";
 
 export interface GoalMilestone {
@@ -1072,6 +1102,13 @@ export interface Goal {
     goalIds: string[];
   };
   targetHoursPerWeek?: number;
+  /** plan/23 §7.3 (A4) — absent on every goal before areas existed. */
+  area?: LifeArea;
+  kind?: "long" | "short";
+  parentGoalId?: string;
+  targetDate?: string;
+  doneWhen?: string;
+  source?: ItemSource;
   status: GoalStatus;
   reviewCadence: ReviewCadence;
   lastReviewedAt?: string;
@@ -1122,6 +1159,8 @@ export interface UserSettings {
   coach?: CoachSettings;
   /** The last module switch made over MCP (`set_module_enabled`), so every open tab can say so once. */
   moduleChange?: { key: string; enabled: boolean; by: ItemSource; at: string };
+  /** plan/23 §4.4 — the first-enable backfill offer was answered (taken or declined); it isn't offered again. */
+  guideBackfill?: { resolvedAt: string; created: number };
   onboarding?: {
     status: OnboardingStatus;
     step?: number;
@@ -1454,4 +1493,154 @@ export interface WeeklyTargets {
   acceptedAt?: string;
   dismissedAt?: string;
   updatedAt: string;
+}
+
+// ---- plan/23 P2–P5 ----
+
+export interface SessionOutcome {
+  type: "file" | "commit" | "link" | "number";
+  ref: string;
+  note?: string;
+}
+
+/** plan/23 §7.1 (A2) — `days/{date}.checkin`. Written by the person; Butler reads it. */
+export interface Checkin {
+  wakeTime?: string;
+  bedTime?: string;
+  sleepHours?: number;
+  energyAM?: number;
+  mood?: number;
+  note?: string;
+  source: ItemSource;
+}
+
+export type MeetingWith = "guide" | "ta" | "peer" | "other";
+export type MeetingStatus = "requested" | "scheduled" | "held" | "cancelled";
+
+/** `meetings/{id}` (plan/23 §4.1). The block's `meeting.agenda` is a mirror of `agenda` here. */
+export interface Meeting {
+  id: string;
+  with: MeetingWith;
+  title: string;
+  date?: string | null;
+  slotId?: string | null;
+  status: MeetingStatus;
+  agenda: string[];
+  agendaSentAt?: string | null;
+  notes?: string;
+  actionItems: { text: string; taskId?: string }[];
+  prepSlotIds?: string[];
+  nextMeetingAsked?: boolean;
+  /** The task a `requested` placeholder was made from. */
+  taskId?: string;
+  createdBy: ItemSource;
+  heldAt?: string;
+  /** Set by the backfill so a re-run finds it again. */
+  backfillKey?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type FeedbackKind = "direction" | "critique" | "request" | "resource";
+export type FeedbackStatus = "open" | "in_progress" | "addressed" | "dropped";
+
+/** `feedbackItems/{id}` (plan/23 §4.1). `text` is the person's words, never paraphrased by Butler. */
+export interface FeedbackItem {
+  id: string;
+  meetingId: string;
+  from: "guide";
+  text: string;
+  kind: FeedbackKind;
+  status: FeedbackStatus;
+  dueDate?: string | null;
+  linkedTaskIds: string[];
+  linkedGoalId?: string | null;
+  linkedPaperId?: string | null;
+  linkedCodebaseId?: string | null;
+  evidence: { type: "session" | "task" | "artifact" | "slot"; ref: string; note?: string }[];
+  source: "user" | "butler_capture";
+  confirmed: boolean;
+  /** Butler's suggestion, shown as "Butler suggests: addressed" with an Accept / Reject. */
+  proposedStatus?: FeedbackStatus | null;
+  capturedFrom?: { date: string; field: "review" | "scratchpad" | "chat"; exactText: string };
+  createdAt: string;
+  addressedAt?: string;
+  updatedAt: string;
+}
+
+export type CodebaseStatus = "proposed" | "to_read" | "reading" | "paused" | "done";
+export type CodeModuleStatus = "proposed" | "to_read" | "reading" | "understood";
+
+/** `codebases/{id}` (plan/23 §5). `minutesSpent` is derived from sessions; never stored. */
+export interface Codebase {
+  id: string;
+  name: string;
+  repoUrl?: string;
+  ref?: string;
+  goal?: string;
+  goalId?: string;
+  linkedPaperIds: string[];
+  status: CodebaseStatus;
+  createdBy: ItemSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** `codebases/{id}/modules/{mid}`. */
+export interface CodeModule {
+  id: string;
+  path: string;
+  symbol?: string;
+  question?: string;
+  status: CodeModuleStatus;
+  createdBy: ItemSource;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** `codebases/{id}/notes/{nid}`. */
+export interface CodeNote {
+  id: string;
+  moduleId?: string;
+  kind: "finding" | "question" | "idea" | "todo";
+  body: string;
+  lineRef?: string;
+  permalink?: string;
+  sessionId?: string;
+  author: ItemSource;
+  createdAt: string;
+}
+
+/** `workouts/{openGymId}` — a read-only mirror of an OpenGym workout (plan/23 §6). */
+export interface Workout {
+  id: string;
+  date: string;
+  routineId?: string;
+  routineName?: string;
+  startedAt: string;
+  durationMin: number;
+  setsDone?: number;
+  setsPlanned?: number;
+  volume?: number;
+  prs?: string[];
+  /** Hard sets per muscle group, when OpenGym reports them: the Body tab's 30-day balance chart. */
+  muscleSets?: Record<string, number>;
+  syncedAt: string;
+}
+
+/** `bodyMetrics/{date}` — a read-only mirror of OpenGym body-weight readings. */
+export interface BodyMetric {
+  id: string;
+  date: string;
+  weightKg: number;
+  readings?: { at?: string; weightKg: number }[];
+  source: "opengym" | "manual";
+  syncedAt: string;
+}
+
+/** `trainingPlan/current` — weekday (0 Sun – 6 Sat) → the routine OpenGym plans for it. */
+export interface TrainingPlan {
+  id: string;
+  days: Record<string, { routineId: string; routineName: string } | null>;
+  syncedAt: string;
 }

@@ -29,7 +29,7 @@ import { isModuleEnabled } from "@/lib/features";
 import { buildLoadIndexSnapshot, loadIndexScope } from "@/lib/loadindex";
 import { currentMinute, getActiveSlot, isRestLikeSlot, minutesFromTime, REST_SLOT_TYPES, scheduleFromTemplate, sortedSlots } from "@/lib/schedule";
 import { materializeBuiltinDayTemplate, resolvePackBreakDayTemplate, resolvePackWorkdayTemplate } from "@/lib/templates/builtin";
-import { isBreakMode } from "@/lib/terms";
+import { isBreakMode, degreeCourseIds } from "@/lib/terms";
 import { computeDayScore, isScoredSitting } from "@/lib/gamify";
 import { isLoadExcluded } from "@/lib/track";
 import { slotAutoStatus } from "@/lib/tracking";
@@ -444,7 +444,7 @@ export function WorkdaySessionProvider({ children }: { children: React.ReactNode
         .filter((item) => item.mode === "work" && sessionDayKey(item) === today && !isLoadExcluded(item))
         .reduce((sum, item) => sum + item.minutes, 0);
       const snapshot = buildLoadIndexSnapshot({
-        planned: plannedWorkOf(todaySlots, papers),
+        planned: plannedWorkOf(todaySlots, papers, degreeCourseIds(courses, terms)),
         revisionDueCount: dueItems.length,
         revisionsCompletedCount: reviewedToday.length,
         checkpoints,

@@ -3,7 +3,8 @@ import { weekStartKey } from "@/lib/dates";
 import { isFixedSlot, minutesFromTime, sortedSlots } from "@/lib/schedule";
 import { rangeOverlapsSlots } from "@/lib/timeline";
 import { isPlannerMade, isUnstartedFutureSitting, type ReleaseClock } from "@/lib/weekplan";
-import type { RoutineBlock, ScheduleSlot } from "@/types";
+import { plannedRoutineOn, routineRefOf } from "@/lib/body";
+import type { RoutineBlock, ScheduleSlot, TrainingPlan } from "@/types";
 
 /**
  * plan/07.FocusOS-v2-Routine-Blocks-and-AI-Templates.md §2.2 — ships as the fallback whenever a
@@ -37,7 +38,7 @@ export const DEFAULT_ROUTINE_BLOCKS: RoutineBlock[] = [
  * later one silently skipped for that date — the same "accepted so far" policy `fillGaps` already
  * uses for two overlapping template slots.
  */
-export function routineSlotsForDate(blocks: RoutineBlock[], dateKey: string): ScheduleSlot[] {
+export function routineSlotsForDate(blocks: RoutineBlock[], dateKey: string, trainingPlan?: Pick<TrainingPlan, "days"> | null): ScheduleSlot[] {
   const dayOfWeek = getDay(parseISO(dateKey));
   const accepted: ScheduleSlot[] = [];
 
@@ -45,7 +46,19 @@ export function routineSlotsForDate(blocks: RoutineBlock[], dateKey: string): Sc
     const start = minutesFromTime(startTime);
     const end = minutesFromTime(endTime);
     if (rangeOverlapsSlots(start, end, accepted)) return;
-    accepted.push({ id, title, type, startTime, endTime, status: "upcoming", locked: true, ...(noFocus ? { noFocus } : {}) });
+    // plan/23 §6 — a gym block takes the routine OpenGym plans for that weekday, so it reads "Gym: Leg Day" and links to the workout.
+    const routine = type === "gym" ? plannedRoutineOn(trainingPlan, dateKey) : null;
+    accepted.push({
+      id,
+      title: routine ? `Gym: ${routine.routineName}` : title,
+      type,
+      startTime,
+      endTime,
+      status: "upcoming",
+      locked: true,
+      ...(noFocus ? { noFocus } : {}),
+      ...(routine ? { objectiveRef: { kind: "workout" as const, routineRef: routineRefOf(routine.routineId), routineName: routine.routineName } } : {})
+    });
   }
 
   for (const block of blocks) {

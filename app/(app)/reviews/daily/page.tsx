@@ -1,5 +1,6 @@
 "use client";
 
+import { MeetingCaptureCard } from "@/components/guide/meeting-capture-card";
 import { useEffect, useState } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { EveningRollupCard } from "@/components/evening-rollup-card";
@@ -52,6 +53,7 @@ export default function DailyReviewPage() {
   return (
     <>
       <SectionHeader title="Daily wrap-up" eyebrow="Close the loop" />
+      <div className="mb-4 max-w-3xl empty:hidden"><MeetingCaptureCard inWrapup /></div>
       <section className="card max-w-3xl p-5">
         <input className="input mb-4 max-w-52" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         <ReviewTextarea label="What got done?" value={done} onChange={setDone} />
