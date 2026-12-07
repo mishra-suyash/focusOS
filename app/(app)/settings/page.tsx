@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { SectionHeader } from "@/components/section-header";
 import { useAuth } from "@/components/auth-provider";
 import { FloatingWidgetCustomizeDialog } from "@/components/floating-widget-customize-dialog";
+import { CoachSettings } from "@/components/coach-settings";
 import { ConnectedAppsSettings } from "@/components/connected-apps-settings";
 import { DayShapeSettings } from "@/components/day-shape-settings";
 import { GoogleCalendarSettings } from "@/components/google-calendar-settings";
@@ -16,6 +17,7 @@ import { StreakSettings } from "@/components/streak-settings";
 import { TermsPanel } from "@/components/terms-panel";
 import { useSoundscape } from "@/components/soundscape-provider";
 import { useTheme } from "@/components/theme-provider";
+import { useFeatures } from "@/hooks/use-features";
 import { useUserCollection } from "@/hooks/use-user-collection";
 import { useUserSettings } from "@/hooks/use-user-settings";
 import { useWorkdaySession } from "@/components/workday-session-provider";
@@ -43,6 +45,7 @@ export default function SettingsPage() {
   const { theme, toggleTheme } = useTheme();
   const { hydrationMinutes, breakMinutes, setHydrationMinutes, setBreakMinutes } = useWorkdaySession();
   const { settings, update: updateSettings } = useUserSettings();
+  const coachOn = useFeatures().isEnabled("coach");
   const { items: templates } = useUserCollection<DayTemplate>("dayTemplates", useMemo(() => [orderBy("createdAt", "desc")], []));
   const { tier, limits: tierLimits, allowedModels } = useUserTier();
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
@@ -208,6 +211,7 @@ export default function SettingsPage() {
         <DayShapeSettings />
         <ReadingHabitSettings />
         <StreakSettings />
+        {coachOn ? <CoachSettings /> : null}
         <section className="card p-5">
           <h2 className="mb-4 text-lg font-semibold">Floating widget</h2>
           <p className="mb-3 text-xs text-ink-500">

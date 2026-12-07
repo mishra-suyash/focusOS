@@ -8,9 +8,10 @@ import { TypedTimeInput } from "@/components/plan/typed-time-input";
 import { describeObjective, objectiveChipText } from "@/lib/objectives";
 import { isActivePaper, nextReadingPass, PASS_LABELS, readingOrder } from "@/lib/papers";
 import { taskBucketLabels, taskBuckets } from "@/lib/options";
+import { resolveSlotTrack, TRACK_LABELS, TRACKS } from "@/lib/track";
 import { isLockedSlot, minutesFromTime, minutesToTime, isRestLikeSlot, REST_SLOT_TYPES, withFocus, slotTypeLabels, userSelectableSlotTypes } from "@/lib/schedule";
 import { categoryForSlotType, MINUTES_PER_DAY, newOverlap } from "@/lib/timeline";
-import type { Checkpoint, Course, Goal, Paper, ScheduleSlot, ScheduleSlotType, Task } from "@/types";
+import type { Checkpoint, Course, Goal, Paper, ScheduleSlot, ScheduleSlotType, Task, Track } from "@/types";
 import { isOpenTask } from "@/lib/tasks";
 import { todayKey } from "@/lib/dates";
 
@@ -191,6 +192,26 @@ export function BlockInspector({
             Needs focus
             <span className="block text-ink-400">Off for errands (a haircut): no timer, not counted in Workload or the streak.</span>
           </span>
+        </label>
+      ) : null}
+      {!isLocked && !isClass ? (
+        <label className="flex items-center gap-2 text-xs text-ink-500" title="What kind of work this is. Focus sessions in the block take it. Degree, fitness, personal and tooling work stays out of Workload.">
+          <span className="shrink-0">Track</span>
+          <select
+            className="input py-1 text-xs"
+            value={slot.track ?? ""}
+            aria-label="Track"
+            onChange={(event) => {
+              const track = event.target.value as Track | "";
+              const { track: _drop, trackSource: _dropSource, ...rest } = slot;
+              onChange(track ? { ...rest, track, trackSource: "user" } : rest);
+            }}
+          >
+            <option value="">{`Automatic${resolveSlotTrack(slot).track ? ` (${TRACK_LABELS[resolveSlotTrack(slot).track!]})` : " (unclassified)"}`}</option>
+            {TRACKS.map((track) => (
+              <option key={track} value={track}>{TRACK_LABELS[track]}</option>
+            ))}
+          </select>
         </label>
       ) : null}
       {slot.type === "meeting" ? (

@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ClipboardList,
   Flag,
+  Gauge,
   GraduationCap,
   HelpCircle,
   LayoutDashboard,
@@ -23,8 +24,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth-provider";
+import { useToast } from "@/components/toast-host";
+import { useUserSettings } from "@/hooks/use-user-settings";
+import { FEATURE_MODULES } from "@/lib/features";
 import { useTheme } from "@/components/theme-provider";
 import { DaySessionBar } from "@/components/day-session-bar";
 import { FloatingWidgetButton } from "@/components/floating-widget-button";
@@ -69,6 +73,7 @@ const NAV_ITEMS: NavItem[] = [
   { href: "/courses", label: "Courses", icon: GraduationCap, moduleId: "courses", group: "primary" },
   { href: "/review", label: "Revise", icon: BrainCircuit, moduleId: "revise", group: "primary" },
   { href: "/goals", label: "Goals", icon: Flag, moduleId: "goals", group: "primary" },
+  { href: "/coach", label: "Coach", icon: Gauge, moduleId: "coach", group: "primary" },
   { href: "/reviews/daily", label: "Daily wrap-up", icon: ClipboardList, group: "more" },
   { href: "/analytics", label: "Analytics", icon: BarChart3, moduleId: "analytics", group: "more" },
   { href: "/insights", label: "AI Insights", icon: Sparkles, moduleId: "insights", group: "more" }
@@ -151,6 +156,29 @@ function SidebarNav({
       ) : null}
     </nav>
   );
+}
+
+/**
+ * plan/23 §2 — a module switched over MCP (`set_module_enabled`) says so once, in every open tab:
+ * "Guide meetings enabled via MCP (butler)". The change already on file when the tab opened is not news.
+ */
+function ModuleChangeToast() {
+  const { settings, loaded } = useUserSettings();
+  const toast = useToast();
+  const seen = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!loaded) return;
+    const change = settings.moduleChange;
+    if (seen.current === undefined) {
+      seen.current = change?.at ?? "";
+      return;
+    }
+    if (!change || change.at === seen.current) return;
+    seen.current = change.at;
+    const label = FEATURE_MODULES[change.key as keyof typeof FEATURE_MODULES]?.label ?? change.key;
+    toast({ message: `${label} ${change.enabled ? "enabled" : "disabled"} via MCP (${change.by})`, broadcast: false });
+  }, [loaded, settings.moduleChange, toast]);
+  return null;
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -307,6 +335,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <StartDayNoticeBanner />
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
+      <ModuleChangeToast />
       <UsageOverlay />
     </div>
   );

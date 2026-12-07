@@ -14,6 +14,7 @@ import { goalWeekPace, overdueMilestones } from "@/lib/goals";
 import { computeOnTrackStreak, streakDaysOf, streakThresholdOf } from "@/lib/streak";
 import { computeCourseCoverage, computeDebtHours, daysSinceCatchUpClear, loadIndexBand, loadIndexBandLabels, loadIndexScope } from "@/lib/loadindex";
 import { computeDayReadout, formatDayReadout, isScoredSitting } from "@/lib/gamify";
+import { isLoadExcluded } from "@/lib/track";
 import { compact, fail, isPlainId, ok, paginate, requireModule, type ToolContext } from "@/lib/mcp/context";
 import { dayAsOpened } from "@/lib/mcp/day";
 import { blocksView, courseView, nextReadingLabel, paperView, proposalView, taskOrder, taskView } from "@/lib/mcp/views";
@@ -107,7 +108,7 @@ async function catchUpBreakdown(ctx: ToolContext, history: { date: string; requi
   return short.map((day) => {
     const daySessions = sessionsOn(sessions, day.date, slotDay);
     const unworked = sortedSlots(slotsByDate.get(day.date) ?? [])
-      .filter((slot) => isScoredSitting(slot) && (day.date < scheduleDay || minutesFromTime(slot.endTime) <= minute))
+      .filter((slot) => isScoredSitting(slot) && !isLoadExcluded(slot) && (day.date < scheduleDay || minutesFromTime(slot.endTime) <= minute))
       .map((slot) => ({ slot, outcome: pastBlockOutcome(slot, daySessions) }))
       .filter(({ outcome }) => outcome === "missed" || outcome === "partial")
       .map(({ slot, outcome }) => compact({ title: slot.title, time: `${slot.startTime}–${slot.endTime}`, outcome, plannedMinutes: sittingPlannedMinutes(slot), loggedMinutes: slotCoverageMinutes(slot, daySessions) || undefined }));
@@ -326,7 +327,8 @@ const COLLECTIONS = [
   "meta",
   "integrations",
   "googleCalendarLinks",
-  "mcpActivity"
+  "mcpActivity",
+  "weeklyTargets"
 ] as const;
 const SUBCOLLECTIONS = { checkpoints: "courses", classLogs: "courses", notes: "papers", annotations: "papers" } as const;
 
@@ -443,7 +445,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
           proposals: proposals.length > 0 ? proposals.sort((a, b) => a.slot.startTime.localeCompare(b.slot.startTime)).map((proposal) => proposalView(proposal, { scheduleDay: frame.scheduleDay, minute: frame.minute })) : undefined,
           day: dayView(day),
           focus: {
-            sessions: countedForDay.map((s) => compact({ label: s.label, minutes: s.minutes, completedAt: s.completedAt, category: s.category, taskId: s.taskId, slotId: s.slotId, paperId: s.paperId, passNo: s.passNo, courseId: s.courseId, rating: s.productivityRating, comment: s.comment })),
+            sessions: countedForDay.map((s) => compact({ label: s.label, minutes: s.minutes, completedAt: s.completedAt, category: s.category, taskId: s.taskId, slotId: s.slotId, paperId: s.paperId, passNo: s.passNo, courseId: s.courseId, track: s.track, rating: s.productivityRating, comment: s.comment })),
             totalMinutes: countedForDay.reduce((sum, s) => sum + s.minutes, 0)
           }
         })
@@ -688,7 +690,7 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
     "get_focus_history",
     {
       title: "Focus history",
-      description: "Focus sessions between two dates (inclusive, at most 92 days), each counted on the day it was logged for, with per-day totals in minutes.",
+      description: "Focus sessions between two dates (inclusive, at most 92 days), each counted on the day it was logged for, with per-day totals in minutes, split by track (impl, code, lit, course, ta, admin, meeting, degree, fitness, personal, tooling; \"unclassified\" for sessions with none).",
       inputSchema: z.object({ from: dateKey, to: dateKey }),
       annotations: READ
     },
@@ -701,16 +703,23 @@ export function registerReadTools(server: McpServer, ctx: ToolContext) {
         const day = frame.sessionDay(s);
         return day >= from && day <= to;
       });
-      const perDay: Record<string, { minutes: number; sessions: number }> = {};
+      const perDay: Record<string, { minutes: number; sessions: number; byTrack: Record<string, number> }> = {};
+      const totalByTrack: Record<string, number> = {};
       for (const s of inRange) {
         const day = frame.sessionDay(s);
-        perDay[day] = { minutes: (perDay[day]?.minutes ?? 0) + s.minutes, sessions: (perDay[day]?.sessions ?? 0) + 1 };
+        const track = s.track ?? "unclassified";
+        const entry = perDay[day] ?? { minutes: 0, sessions: 0, byTrack: {} };
+        entry.minutes += s.minutes;
+        entry.sessions += 1;
+        entry.byTrack[track] = (entry.byTrack[track] ?? 0) + s.minutes;
+        perDay[day] = entry;
+        totalByTrack[track] = (totalByTrack[track] ?? 0) + s.minutes;
       }
       const list = inRange
         .sort((a, b) => a.completedAt.localeCompare(b.completedAt))
-        .map((s) => compact({ day: frame.sessionDay(s), label: s.label, minutes: s.minutes, category: s.category, completedAt: s.completedAt, taskId: s.taskId, paperId: s.paperId, courseId: s.courseId, rating: s.productivityRating }));
+        .map((s) => compact({ day: frame.sessionDay(s), label: s.label, minutes: s.minutes, category: s.category, completedAt: s.completedAt, taskId: s.taskId, paperId: s.paperId, courseId: s.courseId, track: s.track, trackSource: s.trackSource, rating: s.productivityRating }));
       const page = paginate(list, undefined, 2000, 100_000);
-      return ok({ from, to, totalMinutes: inRange.reduce((sum, s) => sum + s.minutes, 0), perDay, sessions: page.items, ...(page.nextCursor ? { trimmed: `${page.total - page.items.length} sessions left out to fit; ask for a shorter range.` } : {}) });
+      return ok({ from, to, totalMinutes: inRange.reduce((sum, s) => sum + s.minutes, 0), byTrack: totalByTrack, perDay, sessions: page.items, ...(page.nextCursor ? { trimmed: `${page.total - page.items.length} sessions left out to fit; ask for a shorter range.` } : {}) });
     }
   );
 

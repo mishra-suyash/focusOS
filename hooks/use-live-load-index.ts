@@ -44,7 +44,7 @@ export function useLiveLoadIndex(todayKey: string) {
     courses,
     goals,
     terms,
-    focusedMinutes: metrics.focusedMinutes,
+    focusedMinutes: metrics.workloadMinutes,
     todayKey,
     isDayOff: Boolean(day?.dayOff),
     ...loadIndexScope(settings)

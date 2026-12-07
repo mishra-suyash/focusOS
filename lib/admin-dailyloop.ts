@@ -9,6 +9,7 @@ import { buildLoadIndexSnapshot, computeRequiredMinutes, loadIndexScope } from "
 import { runAiTask } from "@/lib/ai/run";
 import type { ReviewEodOutput } from "@/lib/ai/schemas";
 import { plannedWorkOf } from "@/lib/planned-work";
+import { isLoadExcluded } from "@/lib/track";
 import type { DailySchedule, Day, EveningRollup, MorningBrief, PomodoroSession, Task, UserSettings } from "@/types";
 import { isOpenTask } from "@/lib/tasks";
 
@@ -97,6 +98,8 @@ function dayMetrics(tasks: Task[], sessions: PomodoroSession[], dateKey: string,
   return {
     pomodoros: daysSessions.filter((session) => session.mode === "work").length,
     focusedMinutes: daysSessions.reduce((sum, session) => sum + (session.mode === "work" ? session.minutes : 0), 0),
+    // plan/23 §1.1 — what Workload counts: not degree, fitness, personal or tooling work.
+    workloadMinutes: daysSessions.reduce((sum, session) => sum + (session.mode === "work" && !isLoadExcluded(session) ? session.minutes : 0), 0),
     tasksCompleted: completedTasks.length
   };
 }
@@ -125,7 +128,7 @@ export async function loadIndexForDay(uid: string, dateKey: string, settings: Pa
     courses,
     goals,
     terms,
-    focusedMinutes: dayMetrics(tasks, sessions, dateKey, frame).focusedMinutes,
+    focusedMinutes: dayMetrics(tasks, sessions, dateKey, frame).workloadMinutes,
     todayKey: dateKey,
     isDayOff: Boolean(day?.dayOff),
     ...loadIndexScope(settings)

@@ -47,7 +47,7 @@ export interface WorkloadPace {
   forecastBand: LoadIndexBand;
 }
 
-type PaceSlot = Pick<ScheduleSlot, "id" | "type" | "status" | "tentative" | "rescheduledTo" | "locked" | "startTime" | "endTime" | "plannedMinutes">;
+type PaceSlot = Pick<ScheduleSlot, "id" | "type" | "status" | "tentative" | "rescheduledTo" | "locked" | "startTime" | "endTime" | "plannedMinutes" | "track">;
 
 export function computeWorkloadPace(input: {
   snapshot: Pick<LoadIndexSnapshot, "requiredMinutes" | "actualMinutes" | "value" | "band">;

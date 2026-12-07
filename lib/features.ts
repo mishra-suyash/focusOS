@@ -25,7 +25,9 @@ export type ModuleId =
   | "analytics"
   | "insights"
   | "dayScore"
-  | "planDayTimeline";
+  | "planDayTimeline"
+  | "coach"
+  | "guideMeetings";
 
 export interface FeatureModule {
   id: ModuleId;
@@ -39,6 +41,8 @@ export interface FeatureModule {
   hidden?: boolean;
   /** Shown in `/settings/features` like any other module, but never auto-included by a pack (including "everything") — a deliberate, permanent choice the user makes for themselves rather than a default anyone gets by picking a pack. */
   optIn?: boolean;
+  /** plan/23 — on for everyone, including accounts whose explicit `enabledModules` list predates the module, until the person turns it off (`UserSettings.modulesOff`). */
+  defaultOn?: boolean;
 }
 
 export const FEATURE_MODULES: Record<ModuleId, FeatureModule> = {
@@ -92,7 +96,11 @@ export const FEATURE_MODULES: Record<ModuleId, FeatureModule> = {
    * default (including the "everything" pack) since switching a user's editor out from under them
    * without asking is worse than leaving it off until they opt in.
    */
-  planDayTimeline: { id: "planDayTimeline", label: "Plan — Day timeline", description: "Drag-and-drop day editor with an editable time grid, instead of the simple block list.", optIn: true }
+  planDayTimeline: { id: "planDayTimeline", label: "Plan — Day timeline", description: "Drag-and-drop day editor with an editable time grid, instead of the simple block list.", optIn: true },
+  /** plan/23 — weekly targets, code reading, body, energy and the degree. On by default, including for accounts with an explicit module list. */
+  coach: { id: "coach", label: "Coach", description: "Weekly targets against what you actually did: focus by track, training, sleep, energy, the degree.", defaultOn: true },
+  /** plan/23 §4 — off by default and never in a pack: a deliberate choice, switched on from Settings or over MCP. */
+  guideMeetings: { id: "guideMeetings", label: "Guide meetings", description: "Track meetings with your guide: agenda, notes, feedback, follow-up.", optIn: true }
 };
 
 export const CORE_MODULES: ModuleId[] = Object.values(FEATURE_MODULES)
@@ -109,15 +117,16 @@ export const PACK_MODULES: Record<PackId, ModuleId[]> = {
 };
 
 /** Resolves the effective module set for a settings doc: an explicit `enabledModules` list wins; otherwise it's derived from `packId` (default "everything" so pre-U3/pre-pack accounts see every module, matching the migration default). */
-export function resolveEnabledModules(settings: { packId?: PackId; enabledModules?: string[] }): Set<ModuleId> {
-  if (settings.enabledModules) {
-    return new Set([...CORE_MODULES, ...(settings.enabledModules as ModuleId[])]);
-  }
-  const pack = settings.packId ?? "everything";
-  return new Set([...CORE_MODULES, ...PACK_MODULES[pack]]);
+export function resolveEnabledModules(settings: { packId?: PackId; enabledModules?: string[]; modulesOff?: string[] }): Set<ModuleId> {
+  const base = settings.enabledModules ? new Set([...CORE_MODULES, ...(settings.enabledModules as ModuleId[])]) : new Set([...CORE_MODULES, ...PACK_MODULES[settings.packId ?? "everything"]]);
+  // A default-on module is on unless the person turned it off; this is what lets an account whose
+  // explicit list predates the module still get it, without a migration that could race a later "off".
+  const off = new Set(settings.modulesOff ?? []);
+  for (const entry of Object.values(FEATURE_MODULES)) if (entry.defaultOn && !off.has(entry.id)) base.add(entry.id);
+  return base;
 }
 
-export function isModuleEnabled(settings: { packId?: PackId; enabledModules?: string[] }, moduleId: ModuleId): boolean {
+export function isModuleEnabled(settings: { packId?: PackId; enabledModules?: string[]; modulesOff?: string[] }, moduleId: ModuleId): boolean {
   return resolveEnabledModules(settings).has(moduleId);
 }
 
@@ -130,7 +139,7 @@ export function isModuleEnabled(settings: { packId?: PackId; enabledModules?: st
  * Enabling a module also enables whatever it `requires`; disabling one also disables whatever
  * currently-enabled module `requires` it, so the set never contains a dangling dependency.
  */
-export function withModuleToggled(settings: { packId?: PackId; enabledModules?: string[] }, moduleId: ModuleId, enabled: boolean): ModuleId[] {
+export function withModuleToggled(settings: { packId?: PackId; enabledModules?: string[]; modulesOff?: string[] }, moduleId: ModuleId, enabled: boolean): ModuleId[] {
   const current = resolveEnabledModules(settings);
   if (enabled) {
     current.add(moduleId);
@@ -142,6 +151,27 @@ export function withModuleToggled(settings: { packId?: PackId; enabledModules?: 
     }
   }
   return Array.from(current).filter((id) => !CORE_MODULES.includes(id));
+}
+
+/**
+ * Everything one module toggle writes: the `enabledModules` list, the default-on modules left off, and
+ * Workload's dashboard widget. The one place the toggle screens, the disabled-route prompt, the nudge
+ * banner and MCP's `set_module_enabled` all go through, so they can't disagree about what "off" means.
+ */
+export function moduleTogglePatch(
+  settings: { packId?: PackId; enabledModules?: string[]; modulesOff?: string[]; dashboardWidgets?: string[] },
+  moduleId: ModuleId,
+  enabled: boolean
+): { enabledModules: ModuleId[]; modulesOff: ModuleId[]; dashboardWidgets?: DashboardWidgetId[] } {
+  const enabledModules = withModuleToggled(settings, moduleId, enabled);
+  // A default-on module stays in `modulesOff` until it is turned back on; the toggled one joins or leaves it.
+  const wanted = new Set(enabledModules);
+  const modulesOff = Object.values(FEATURE_MODULES)
+    .filter((module) => module.defaultOn)
+    .filter((module) => (module.id === moduleId ? !enabled : (settings.modulesOff ?? []).includes(module.id) && !wanted.has(module.id)))
+    .map((module) => module.id);
+  const dashboardWidgets = dashboardWidgetsAfterModuleToggle(settings, moduleId, enabled);
+  return { enabledModules, modulesOff, ...(dashboardWidgets ? { dashboardWidgets } : {}) };
 }
 
 /**

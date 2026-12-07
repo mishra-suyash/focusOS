@@ -4,6 +4,7 @@ import { orderBy } from "firebase/firestore";
 import { clsx } from "clsx";
 import { Eraser, Plus, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/components/auth-provider";
 import { BlockInspector } from "@/components/plan/block-inspector";
 import { DayStrip } from "@/components/plan/day-strip";
 import { PlanTray } from "@/components/plan/plan-tray";
@@ -15,7 +16,8 @@ import { useUndoStack } from "@/hooks/use-undo-stack";
 import { useDay } from "@/hooks/use-day";
 import { useUserCollection } from "@/hooks/use-user-collection";
 import { useUserSettings } from "@/hooks/use-user-settings";
-import { clearDayOff, createDayTemplate, saveDayFields, setDayOff } from "@/lib/firestore";
+import { clearDayOff, createDayTemplate, retagBlockSessions, saveDayFields, setDayOff } from "@/lib/firestore";
+import { resolveSlotTrack } from "@/lib/track";
 import { describeObjective, objectiveChipText } from "@/lib/objectives";
 import {
   createSlot,
@@ -122,6 +124,7 @@ export function DayTimelineEditor({
   const [shiftCustomMinutes, setShiftCustomMinutes] = useState("");
   const [announcement, setAnnouncement] = useState({ text: "", seq: 0 });
   const toast = useToast();
+  const { user } = useAuth();
   const [traySheetOpen, setTraySheetOpen] = useState(false);
   const [pendingFocusId, setPendingFocusId] = useState<string | null>(null);
   const gridRef = useRef<TimeGridHandle>(null);
@@ -245,7 +248,12 @@ export function DayTimelineEditor({
 
   function updateSlot(next: ScheduleSlot) {
     setJustCreatedId(null);
+    const previous = slots.find((slot) => slot.id === next.id);
     commitSlots(slots.map((slot) => (slot.id === next.id ? next : slot)));
+    // plan/23 §1.1 — a block's track change carries to its sessions on this date (never ones the person tagged).
+    if (user && previous && (previous.track ?? null) !== (next.track ?? null)) {
+      void retagBlockSessions(user.uid, dateKey, next.id, next.track ?? null, resolveSlotTrack({ ...next, track: undefined }).track).catch((error) => console.error("[track] couldn't re-tag the block's sessions", error));
+    }
   }
 
   function deleteSelected(id: string) {

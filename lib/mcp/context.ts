@@ -83,6 +83,11 @@ export async function requireModule(ctx: ToolContext, moduleId: ModuleId, label:
   return (await ctx.modules()).has(moduleId) ? null : fail(`The ${label} module is turned off in this person's FocusLab settings, so there's nothing to show or change there.`);
 }
 
+/** plan/23 §2 — what every guide-meeting tool returns while the module is off, so a client knows how to turn it on. */
+export function moduleDisabled(module: ModuleId): CallToolResult {
+  return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: "module_disabled", module, enable: "set_module_enabled" }) }] };
+}
+
 /**
  * Pages a list so each result stays under the budget. The cursor is an opaque offset; the result says
  * how many are left so Claude knows to ask again.

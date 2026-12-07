@@ -17,6 +17,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { saveDailySchedule, userCol } from "@/lib/admin-writes";
 import { isFromDroppedCourse, effectiveCourseStatus } from "@/lib/courses";
 import { isScoredSitting } from "@/lib/gamify";
+import { TRACKS } from "@/lib/track";
 import { actorInput, butlerNever, butlerRefusal, diff, pushCalendar, runWrite, type ActivityChange, type CalendarMode } from "@/lib/mcp/activity";
 import { compact, fail, ok, type ToolContext } from "@/lib/mcp/context";
 import { dayAsOpened } from "@/lib/mcp/day";
@@ -32,7 +33,7 @@ import { dayShapeConflict, dayShapeWindows, DEFAULT_MAX_SITTINGS_PER_DAY, DEFAUL
 import { addDaysToKey } from "@/lib/dates";
 import { getDay, parseISO } from "date-fns";
 import { sittingPlannedMinutes, sittingRemainingMinutes, slotAutoStatus, slotCoverageMinutes } from "@/lib/tracking";
-import type { BlockProposal, Checkpoint, Course, DailySchedule, Day, Goal, ItemSource, Paper, PomodoroSession, ScheduleSlot, SlotObjectiveRef, Task } from "@/types";
+import type { BlockProposal, Checkpoint, Course, DailySchedule, Day, Goal, ItemSource, Paper, PomodoroSession, ScheduleSlot, SlotObjectiveRef, Task, Track } from "@/types";
 
 const dateKey = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "yyyy-MM-dd");
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "HH:mm");
@@ -220,6 +221,10 @@ const objectiveInput = z
   .describe("What the block is for. A paper objective makes focus time in the block count toward that paper's Reading time and pass, exactly like a sitting the weekly planner placed.");
 type ObjectiveInput = z.infer<typeof objectiveInput>;
 
+const trackInput = z.enum(TRACKS as [Track, ...Track[]]).describe(
+  "What kind of work this is: impl, code, lit, course, ta, admin, meeting, degree, fitness, personal or tooling. Sessions started in the block inherit it. impl + code + lit + course + ta + admin is \"PhD focus\"; degree, fitness, personal and tooling work is reported apart and stays out of Workload. Omit it to let FocusLab derive one from what the block is for (a paper pass is lit, a gym block fitness, a meeting meeting)."
+);
+
 const blockFields = {
   title: z.string().min(1).max(200),
   type: placeable,
@@ -230,6 +235,7 @@ const blockFields = {
   bucket: z.enum(["goal", "assignment", "backlog", "revision"]).optional(),
   objective: objectiveInput.optional(),
   note: z.string().max(500).optional(),
+  track: trackInput.optional(),
   noFocus: z
     .boolean()
     .optional()
@@ -314,7 +320,7 @@ async function workRefusal(ctx: ToolContext, refs: { courseId?: string; bucket?:
   return null;
 }
 
-type BlockInput = { title?: string; type?: ScheduleSlot["type"]; startTime: string; endTime: string; taskIds?: string[]; courseId?: string; bucket?: ScheduleSlot["bucket"]; objective?: ObjectiveInput; note?: string; noFocus?: boolean };
+type BlockInput = { title?: string; type?: ScheduleSlot["type"]; startTime: string; endTime: string; taskIds?: string[]; courseId?: string; bucket?: ScheduleSlot["bucket"]; objective?: ObjectiveInput; note?: string; noFocus?: boolean; track?: Track | null };
 
 /**
  * One new block from Claude's input, checked: it ends after it starts, isn't in the past, fits the
@@ -354,6 +360,14 @@ async function buildBlock(ctx: ToolContext, day: DayContext, input: BlockInput, 
   // Stored as true or absent (Firestore rejects undefined; `false` would be a second way to say "default").
   if (noFocus) slot.noFocus = true;
   else delete slot.noFocus;
+  // plan/23 §1.1 — null clears it (back to the derived default); a value is the caller's choice.
+  if (input.track === null) {
+    delete slot.track;
+    delete slot.trackSource;
+  } else if (input.track) {
+    slot.track = input.track;
+    slot.trackSource = "user";
+  }
   // plannedMinutes feeds the day score and the resume timer: a block is planned at its own length.
   slot.plannedMinutes = slotDuration(slot);
   // A placed objective sitting is kept at its time when a replan in the app releases it ("Keep my moves").
@@ -547,7 +561,10 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         if (typeof day === "string") return fail(day);
         const slot = await buildBlock(ctx, day, input);
         if (typeof slot === "string") return fail(slot);
-        if (actor === "butler") slot.source = "butler";
+        if (actor === "butler") {
+          slot.source = "butler";
+          if (slot.track) slot.trackSource = "rule";
+        }
         return {
           date,
           day,
@@ -587,7 +604,10 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
           if (typeof day === "string") return fail(day);
           const slot = await buildBlock(ctx, day, input);
           if (typeof slot === "string") return fail(slot);
-          if (actor === "butler") slot.source = "butler";
+          if (actor === "butler") {
+            slot.source = "butler";
+            if (slot.track) slot.trackSource = "rule";
+          }
           const clash = validateSlots([...day.slots, slot]);
           if (clash.length > 0) return fail(`Not proposed: ${clash.join(" ")} Pick a free gap (get_free_slots).`);
           const clock = { scheduleDay: day.scheduleDay, minute: day.minute };
@@ -732,7 +752,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
     {
       title: "Change what a block is for",
       description:
-        "Changes a block's title, type, note, tasks, course/bucket, objective or noFocus (false puts it back in Workload and the timer) without moving it (pass objective: null to unlink it). Use it to link an existing reading block to a paper pass so its focus time counts toward that paper. Same refusals as move_block: never the locked or fixed layer, never a block that has started, finished or has focus time.",
+        "Changes a block's title, type, note, tasks, course/bucket, objective, track or noFocus (false puts it back in Workload and the timer) without moving it (pass objective: null to unlink it). Use it to link an existing reading block to a paper pass so its focus time counts toward that paper. Same refusals as move_block: never the locked or fixed layer, never a block that has started, finished or has focus time.",
       inputSchema: z.object({
         date: dateKey,
         slotId: z.string(),
@@ -743,6 +763,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         bucket: blockFields.bucket.nullable(),
         objective: objectiveInput.nullable().optional(),
         note: blockFields.note,
+        track: trackInput.nullable().optional().describe("Set the block's track; null clears it back to the derived default."),
         tentative: z.boolean().optional().describe("false once a tentative time is confirmed."),
         attendees: z.array(z.string().max(100)).max(20).optional().describe("For a meeting."),
         agenda: z.array(z.string().max(300)).max(30).optional().describe("For a meeting: its agenda (see get_meeting_prep)."),
@@ -777,7 +798,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         updated.tentative = tentative === undefined ? slot.tentative : tentative || undefined;
         if (attendees || agenda || actionItems) updated.meeting = { ...slot.meeting, ...(attendees ? { attendees } : {}), ...(agenda ? { agenda } : {}), ...(actionItems ? { actionItems } : {}) };
         if (!objective && objective !== null) updated.placedByUser = slot.placedByUser;
-        const keys = ["title", "type", "note", "assignedTaskIds", "courseId", "bucket", "objectiveRef", "tentative", "noFocus", "meeting"];
+        const keys = ["title", "type", "note", "assignedTaskIds", "courseId", "bucket", "objectiveRef", "tentative", "noFocus", "track", "meeting"];
         return {
           date,
           day,
@@ -1001,6 +1022,7 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         courseId: blockFields.courseId,
         bucket: blockFields.bucket,
         note: blockFields.note,
+        track: blockFields.track,
         calendar: calendarMode,
         as: actorInput,
         idempotencyKey
@@ -1018,7 +1040,10 @@ export function registerScheduleTools(server: McpServer, ctx: ToolContext) {
         const lengths = splitIntoChunks(totalMinutes, bounds);
         const first = await buildBlock(ctx, day, { ...input, startTime: start, endTime: minutesToTime(Math.min(minutesFromTime(start) + lengths[0], 24 * 60 - 1)) });
         if (typeof first === "string") return fail(first);
-        if (actor === "butler") first.source = "butler";
+        if (actor === "butler") {
+          first.source = "butler";
+          if (first.track) first.trackSource = "rule";
+        }
         const base = first.title;
         const groupId = crypto.randomUUID();
         const placed: ScheduleSlot[] = [];

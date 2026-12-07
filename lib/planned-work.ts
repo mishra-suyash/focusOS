@@ -6,12 +6,13 @@
  * assessment prep, a course's revision share, a goal's share) then ask only for what the blocks don't
  * already cover, so a goal sitting isn't counted once as a block and again as the goal's daily share.
  *
- * Not counted: a block marked `noFocus`, a tentative block (held time, not planned work), a skipped block (the person said it
+ * Not counted: a block whose track is outside the PhD plan (degree, fitness, personal, tooling: plan/23), a block marked `noFocus`, a tentative block (held time, not planned work), a skipped block (the person said it
  * isn't happening; the targets still apply), a rescheduled original (its copy carries the work), and the
  * locked and fixed layer (the weekly-planning anchor is a locked admin block, not planned focus work).
  */
 import { isScoredSitting } from "@/lib/gamify";
 import { isFixedSlot } from "@/lib/schedule";
+import { isLoadExcluded } from "@/lib/track";
 import { sittingPlannedMinutes } from "@/lib/tracking";
 import type { Paper, ScheduleSlot } from "@/types";
 
@@ -33,8 +34,10 @@ export interface PlannedWork {
 export const NO_PLANNED_WORK: PlannedWork = { minutes: 0, revisionQueue: 0, byCheckpoint: {}, byCourseRevision: {}, byGoalCourse: {}, byGoal: {} };
 
 /** A block that counts as planned work: a scored sitting the person placed, not held softly, skipped or moved. */
-export function isPlannedSitting(slot: Pick<ScheduleSlot, "id" | "type" | "noFocus" | "status" | "tentative" | "rescheduledTo" | "locked">): boolean {
+export function isPlannedSitting(slot: Pick<ScheduleSlot, "id" | "type" | "noFocus" | "status" | "tentative" | "rescheduledTo" | "locked" | "track">): boolean {
   if (slot.locked || isFixedSlot(slot) || slot.id === "weekly-planning") return false;
+  // plan/23 §1.1 — degree, fitness, personal and tooling work is not part of the PhD plan Workload measures.
+  if (isLoadExcluded(slot)) return false;
   return isScoredSitting(slot) && !slot.tentative && slot.status !== "skipped" && !slot.rescheduledTo;
 }
 

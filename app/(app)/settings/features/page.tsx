@@ -6,7 +6,7 @@ import { SectionHeader } from "@/components/section-header";
 import { useAuth } from "@/components/auth-provider";
 import { useFeatures } from "@/hooks/use-features";
 import { useUserSettings } from "@/hooks/use-user-settings";
-import { CORE_MODULES, FEATURE_MODULES, dashboardWidgetsAfterModuleToggle, withModuleToggled, type ModuleId } from "@/lib/features";
+import { CORE_MODULES, FEATURE_MODULES, moduleTogglePatch, type ModuleId } from "@/lib/features";
 
 const TOGGLEABLE_MODULES: ModuleId[] = (Object.keys(FEATURE_MODULES) as ModuleId[]).filter((id) => !CORE_MODULES.includes(id) && !FEATURE_MODULES[id].hidden);
 // plan/13 C11 — an opt-in module (currently just planDayTimeline) changes how an existing page
@@ -36,16 +36,12 @@ export default function FeaturesSettingsPage() {
 
   function toggle(moduleId: ModuleId, enabled: boolean) {
     if (!user) return;
-    const dashboardWidgets = dashboardWidgetsAfterModuleToggle(settings, moduleId, enabled);
-    update({
-      enabledModules: withModuleToggled(settings, moduleId, enabled),
-      ...(dashboardWidgets ? { dashboardWidgets } : {})
-    });
+    update(moduleTogglePatch(settings, moduleId, enabled));
   }
 
   function resetToPackDefaults() {
     if (!user) return;
-    update({ enabledModules: undefined });
+    update({ enabledModules: undefined, modulesOff: undefined });
   }
 
   return (

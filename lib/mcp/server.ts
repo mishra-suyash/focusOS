@@ -6,6 +6,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { MCP_INSTRUCTIONS } from "@/lib/mcp/instructions";
 import type { ToolContext } from "@/lib/mcp/context";
+import { registerCoachTools } from "@/lib/mcp/tools/coach";
 import { registerReadTools } from "@/lib/mcp/tools/read";
 import { registerRoutineTools } from "@/lib/mcp/tools/routine";
 import { registerScheduleTools } from "@/lib/mcp/tools/schedule";
@@ -18,6 +19,7 @@ export function buildMcpServer(ctx: ToolContext): McpServer {
   registerWriteTools(server, ctx);
   registerScheduleTools(server, ctx);
   registerRoutineTools(server, ctx);
+  registerCoachTools(server, ctx);
   registerPrompts(server);
   return server;
 }

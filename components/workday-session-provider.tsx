@@ -31,6 +31,7 @@ import { currentMinute, getActiveSlot, isRestLikeSlot, minutesFromTime, REST_SLO
 import { materializeBuiltinDayTemplate, resolvePackBreakDayTemplate, resolvePackWorkdayTemplate } from "@/lib/templates/builtin";
 import { isBreakMode } from "@/lib/terms";
 import { computeDayScore, isScoredSitting } from "@/lib/gamify";
+import { isLoadExcluded } from "@/lib/track";
 import { slotAutoStatus } from "@/lib/tracking";
 import { finishedWorkNotice, withoutFinishedWork } from "@/lib/plan-release";
 import { sittingBounds, splitLongBlocks } from "@/lib/timeline";
@@ -440,7 +441,7 @@ export function WorkdaySessionProvider({ children }: { children: React.ReactNode
       }
 
       const focusedMinutes = sessions
-        .filter((item) => item.mode === "work" && sessionDayKey(item) === today)
+        .filter((item) => item.mode === "work" && sessionDayKey(item) === today && !isLoadExcluded(item))
         .reduce((sum, item) => sum + item.minutes, 0);
       const snapshot = buildLoadIndexSnapshot({
         planned: plannedWorkOf(todaySlots, papers),

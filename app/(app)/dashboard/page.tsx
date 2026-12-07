@@ -113,7 +113,7 @@ function DashboardContent() {
     courses,
     goals,
     terms,
-    focusedMinutes: metrics.focusedMinutes,
+    focusedMinutes: metrics.workloadMinutes,
     todayKey: today,
     isDayOff: Boolean(day?.dayOff),
     ...loadIndexScope(settings)

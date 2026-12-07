@@ -21,12 +21,16 @@ import {
   type QueryConstraint
 } from "firebase/firestore";
 import { db } from "@/lib/firebase";
+import { sessionSlotDayKey } from "@/lib/dates";
 import { applyEarlyStart, earlyStartOffer, type EarlyStartVariant } from "@/lib/early-start";
 import { expandDotPaths, fitPlannedMinutes, paperPatch, taskPatch, withoutUndefined } from "@/lib/patches";
 import { sortedSlots, templateBlocks, validateSlots } from "@/lib/schedule";
 import { trackRead, trackWrite } from "@/lib/usage";
 import type { PublicCatalog } from "@/lib/templates/schema";
 import type {
+  CoachSettings,
+  Track,
+  WeeklyTargets,
   AiInsight,
   BlockProposal,
   AiJob,
@@ -121,6 +125,51 @@ export function subscribeDoc<T extends { id: string }>(uid: string, name: string
     trackRead(1);
     callback(snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as T) : null);
   });
+}
+
+/** plan/23 §3 — Coach settings. A null in `finalTargets` removes that metric (a merge can't delete a key on its own). */
+export async function saveCoachSettings(uid: string, patch: Omit<Partial<CoachSettings>, "finalTargets"> & { finalTargets?: Record<string, number | null> }) {
+  trackWrite();
+  const { finalTargets, ...rest } = patch;
+  const finals = finalTargets ? Object.fromEntries(Object.entries(finalTargets).map(([key, value]) => [key, value === null ? deleteField() : value])) : undefined;
+  await setDoc(doc(userCollection(uid, "meta"), SETTINGS_DOC_ID), { coach: { ...withoutUndefined({ ...rest }), ...(finals ? { finalTargets: finals } : {}) }, updatedAt: now() }, { merge: true });
+}
+
+/** plan/23 §1.1 — the person sets (or with null clears) one logged session's track. Theirs: never overwritten by a rule. */
+export async function setSessionTrack(uid: string, sessionId: string, track: Track | null) {
+  trackWrite();
+  await updateDoc(doc(userCollection(uid, "pomodoroSessions"), sessionId), track ? { track, trackSource: "user" } : { track: deleteField(), trackSource: deleteField() });
+}
+
+/**
+ * plan/23 §1.1 — a block's track changed: its sessions on that date follow, except ones the person tagged
+ * themselves. Matched on slot id AND the block's date (`slotDateKey`): class and routine blocks reuse one id
+ * on every date, so the id alone would re-tag every Gym session there has ever been. With `track: null` the
+ * sessions fall back to `fallback` (what the block's purpose implies) or lose their track.
+ */
+export async function retagBlockSessions(uid: string, dateKey: string, slotId: string, track: Track | null, fallback: Track | null = null): Promise<number> {
+  const sessions = await fetchCollection<PomodoroSession>(uid, "pomodoroSessions", [where("slotId", "==", slotId)]);
+  const target = track ?? fallback;
+  const toWrite = sessions.filter((session) => sessionSlotDayKey(session) === dateKey && session.trackSource !== "user" && (session.track ?? null) !== target);
+  for (const session of toWrite) {
+    trackWrite();
+    await updateDoc(doc(userCollection(uid, "pomodoroSessions"), session.id), target ? { track: target, trackSource: "rule" } : { track: deleteField(), trackSource: deleteField() });
+  }
+  return toWrite.length;
+}
+
+/** plan/23 — `weeklyTargets/{weekStart}`: the person's accept / edit / dismiss of a proposal. */
+export async function saveWeeklyTargets(uid: string, weekStart: string, patch: Partial<Pick<WeeklyTargets, "rows" | "status" | "acceptedAt" | "dismissedAt">>) {
+  trackWrite();
+  await setDoc(doc(userCollection(uid, "weeklyTargets"), weekStart), withoutUndefined({ ...patch, updatedAt: now() }), { merge: true });
+}
+
+/** One document of a user collection, or null. */
+export async function fetchDocData<T extends { id: string }>(uid: string, name: string, id: string): Promise<T | null> {
+  if (!db) return null;
+  const snapshot = await getDoc(doc(userCollection(uid, name), id));
+  trackRead(1);
+  return snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as T) : null;
 }
 
 export async function fetchCollection<T extends { id: string }>(
@@ -920,6 +969,7 @@ export async function saveUserSettings(uid: string, patch: Partial<Omit<UserSett
   // `enabledModules: undefined` — under merge:true that's normally a no-op (the key is just
   // omitted), the same bug class `setPackDefaultTemplate` had to work around in U2.
   if ("enabledModules" in patch && patch.enabledModules === undefined) payload.enabledModules = deleteField();
+  if ("modulesOff" in patch && patch.modulesOff === undefined) payload.modulesOff = deleteField();
   // Undoing a catch-up clear removes the date, so every day counts again.
   if ("catchUpClearedOn" in patch && patch.catchUpClearedOn === undefined) payload.catchUpClearedOn = deleteField();
   // Clearing the day shape goes back to "work anywhere in the working window".

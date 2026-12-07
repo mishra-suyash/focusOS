@@ -244,6 +244,15 @@ export interface BlockProposal {
   updatedAt: string;
 }
 
+/**
+ * plan/23 §1.1 — what kind of work a block or a logged session was. `null`/absent = unclassified,
+ * counted exactly as before the field existed. PhD focus is impl + code + lit + course + ta + admin;
+ * meeting, degree, fitness, personal and tooling are reported apart and never count as focus.
+ */
+export type Track = "impl" | "code" | "lit" | "course" | "ta" | "admin" | "meeting" | "degree" | "fitness" | "personal" | "tooling";
+/** Who decided the track: the person (never overwritten), the objective the block serves, or a default rule. */
+export type TrackSource = "rule" | "user" | "objective";
+
 export interface PomodoroSession {
   id: string;
   label: string;
@@ -270,6 +279,9 @@ export interface PomodoroSession {
    *  §6.4) — the field that turns `completedMinutesThisWeek` from an estimate into a measurement. */
   courseId?: string;
   bucket?: TaskBucket;
+  /** plan/23 §1.1 — copied from the block when the session starts; `set_session_track` / the backfill set it otherwise. */
+  track?: Track;
+  trackSource?: TrackSource;
 }
 
 /**
@@ -355,6 +367,10 @@ export interface ScheduleSlot {
   /** plan/17 §7.3 — this sitting's time was set by hand (a drag or typed time in weekly planning)
    *  before it was accepted. "Keep my moves" re-offers it at the same time when a replan releases it. */
   placedByUser?: boolean;
+  /** plan/23 §1.1 — what kind of work this block is. Absent = unclassified. A session started in the
+   *  block inherits it; changing it re-tags that block's sessions on that date. */
+  track?: Track;
+  trackSource?: TrackSource;
 }
 
 /** plan/17 §5.1/§6.1 — a weekly reading habit: sittings × minutes, with soft placement preferences. */
@@ -1099,6 +1115,13 @@ export interface UserSettings {
   packId?: PackId;
   /** Present = a custom module selection overriding the pack's defaults; absent = derived from packId. */
   enabledModules?: string[];
+  /** plan/23 — default-on modules (`FeatureModule.defaultOn`) the person turned off. A default-on module
+   *  is on unless named here, so accounts with an explicit `enabledModules` list still get it. */
+  modulesOff?: string[];
+  /** plan/23 §3 — the Coach tab's settings. */
+  coach?: CoachSettings;
+  /** The last module switch made over MCP (`set_module_enabled`), so every open tab can say so once. */
+  moduleChange?: { key: string; enabled: boolean; by: ItemSource; at: string };
   onboarding?: {
     status: OnboardingStatus;
     step?: number;
@@ -1376,5 +1399,59 @@ export interface GoogleCalendarLink {
   title?: string;
   /** The date the event is on (yyyy-MM-dd), for a dated event. */
   dateKey?: string;
+  updatedAt: string;
+}
+
+
+/** plan/23 §3 — Coach → Week settings. Every number the owner's Butler docs define is data here, never a default in code. */
+export interface CoachSettings {
+  /** Metric key → the final target the ramp is heading for (butler-v3-plan §3). Empty until supplied. */
+  finalTargets?: Record<string, number>;
+  /** "HH:mm" wake time the check-in is measured against. */
+  wakeAnchor?: string;
+  /** The most a weekly target may rise on the last, as a percent. */
+  rampMaxStepPct?: number;
+  /** Share of last week's target that must be met before the ramp advances (0–1). */
+  advanceThreshold?: number;
+  /** What the guide is called in the Guide meetings tab. */
+  guideName?: string;
+  /** May Butler turn the Guide meetings module on (never off, never any other module). */
+  butlerMayEnableModules?: boolean;
+  /** Metric values over the 14 days before the programme began, stored once (butler-v3-plan §2). */
+  baselineB0?: { capturedAt: string; values: Record<string, number | null> };
+  /** Grade rubrics, as criteria the owner supplied. Absent = grade chips say there is no rubric yet. */
+  rubrics?: { phd?: GradeRubric; life?: GradeRubric };
+}
+
+export interface GradeRubric {
+  /** Best grade first. A grade is the first whose every criterion holds. */
+  grades: { grade: string; criteria: { metric: string; op: ">=" | "<=" | ">" | "<"; value: number; label?: string }[] }[];
+}
+
+/** `dismissed`: the person turned a proposal down. Kept as history; Butler may propose again over it. */
+export type WeekTargetsStatus = "proposed" | "accepted" | "adjusted" | "dismissed";
+
+export interface WeekTargetRow {
+  metric: string;
+  baseline?: number | null;
+  lastTarget?: number | null;
+  lastActual?: number | null;
+  target: number;
+  rule?: string;
+  /** The ramp's end point for this metric, for display next to the week's step. */
+  final?: number;
+}
+
+/** `weeklyTargets/{weekStart}` (Monday, yyyy-MM-dd). */
+export interface WeeklyTargets {
+  id: string;
+  weekStart: string;
+  status: WeekTargetsStatus;
+  proposedBy: ItemSource;
+  note?: string;
+  rows: WeekTargetRow[];
+  createdAt: string;
+  acceptedAt?: string;
+  dismissedAt?: string;
   updatedAt: string;
 }

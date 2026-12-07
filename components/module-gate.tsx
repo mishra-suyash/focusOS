@@ -3,7 +3,7 @@
 import { useAuth } from "@/components/auth-provider";
 import { useFeatures } from "@/hooks/use-features";
 import { useUserSettings } from "@/hooks/use-user-settings";
-import { FEATURE_MODULES, dashboardWidgetsAfterModuleToggle, withModuleToggled, type ModuleId } from "@/lib/features";
+import { FEATURE_MODULES, moduleTogglePatch, type ModuleId } from "@/lib/features";
 
 /**
  * Wraps a page whose module can be turned off (plan §9.2). A disabled module's URL shows a
@@ -32,11 +32,7 @@ export function ModuleGate({ moduleId, children, silent = false }: { moduleId: M
         <button
           className="btn-primary mt-4"
           onClick={() => {
-            const dashboardWidgets = dashboardWidgetsAfterModuleToggle(settings, moduleId, true);
-            update({
-              enabledModules: withModuleToggled(settings, moduleId, true),
-              ...(dashboardWidgets ? { dashboardWidgets } : {})
-            });
+            update(moduleTogglePatch(settings, moduleId, true));
           }}
         >
           Turn it on?

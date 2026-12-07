@@ -10,10 +10,11 @@ import { useFocusContext } from "@/hooks/use-focus-context";
 import { useUserSettings } from "@/hooks/use-user-settings";
 import { cueEnabled, cueKeys, resolveSounds, type CueName } from "@/lib/cues";
 import { dateKeyOfIso, scheduleDayKey, sessionSlotDayKey, todayKey } from "@/lib/dates";
-import { fetchCollection, incrementTaskCompletedPomodoros, savePomodoro, saveDailySchedule, updatePomodoro } from "@/lib/firestore";
+import { fetchCollection, fetchDocData, incrementTaskCompletedPomodoros, savePomodoro, saveDailySchedule, updatePomodoro } from "@/lib/firestore";
 import { anyFocusOSWindowFocused, deliverCue, installFocusBeacon } from "@/lib/notify";
 import { installAudioUnlock } from "@/lib/sounds";
 import { DEFAULT_MAX_CHUNK_MINUTES } from "@/lib/timeline";
+import { resolveSlotTrack, trackFromLabel } from "@/lib/track";
 import { slotAutoStatus } from "@/lib/tracking";
 import type { Category, DailySchedule, PomodoroSession, TaskBucket, TimerMode, TimerPresetId } from "@/types";
 
@@ -308,6 +309,28 @@ async function syncSlotAutoStatus(uid: string, slotId: string, dateKey: string):
   });
   // plan/18 I3 — the block's title, so the caller can say it just closed.
   return slot.title;
+}
+
+/**
+ * plan/23 §1.1 — the track a session logged now takes: its block's (explicit, else by what the block is
+ * for), else the label rule the backfill uses. Never blocks the save: a failed read just leaves the
+ * session unclassified, which every figure counts as it did before tracks existed.
+ */
+async function trackForNewSession(uid: string, record: Omit<PomodoroSession, "id">): Promise<Pick<PomodoroSession, "track" | "trackSource">> {
+  try {
+    if (record.slotId) {
+      const schedule = await fetchDocData<DailySchedule>(uid, "dailySchedules", sessionSlotDayKey(record));
+      const slot = schedule?.slots.find((item) => item.id === record.slotId);
+      if (slot) {
+        const resolved = resolveSlotTrack(slot);
+        if (resolved.track) return { track: resolved.track, trackSource: resolved.trackSource ?? "rule" };
+      }
+    }
+  } catch (error) {
+    console.error("[focus] couldn't read the block's track", error);
+  }
+  const fromLabel = trackFromLabel(record);
+  return fromLabel ? { track: fromLabel, trackSource: "rule" } : {};
 }
 
 interface FocusSessionContextValue {
@@ -787,7 +810,7 @@ export function FocusSessionProvider({ children }: { children: React.ReactNode }
     if (!user) return;
     if (!(await claimRun(runId))) return;
     if (survey) showSurvey({ docId: runId, at: Date.now(), label: record.label, paperId: record.paperId, passNo: record.passNo });
-    const saved = await persistSteps(user.uid, record, runId, 0);
+    const saved = await persistSteps(user.uid, { ...record, ...(await trackForNewSession(user.uid, record)) }, runId, 0);
     // Not for a session logged because another was started (`survey: false`): that person has moved on.
     if (saved && survey && record.slotId) raiseEarlyFinish({ slotId: record.slotId, dateKey: sessionSlotDayKey(record), at: Date.now() });
   }

@@ -2,6 +2,7 @@ import { parseISO, subDays } from "date-fns";
 import { dateKeyOfIso, lastSevenDays, sessionDayKey, todayKey } from "@/lib/dates";
 import type { Category, Day, PomodoroSession, Task } from "@/types";
 import { taskState } from "@/lib/tasks";
+import { isLoadExcluded } from "@/lib/track";
 
 export function todayMetrics(tasks: Task[], sessions: PomodoroSession[]) {
   const today = todayKey();
@@ -10,6 +11,8 @@ export function todayMetrics(tasks: Task[], sessions: PomodoroSession[]) {
   return {
     pomodoros: todaysSessions.filter((session) => session.mode === "work").length,
     focusedMinutes: todaysSessions.reduce((sum, session) => sum + (session.mode === "work" ? session.minutes : 0), 0),
+    /** What Workload counts (plan/23 §1.1): focus minutes minus degree, fitness, personal and tooling work. Unclassified counts, as it always did. */
+    workloadMinutes: todaysSessions.reduce((sum, session) => sum + (session.mode === "work" && !isLoadExcluded(session) ? session.minutes : 0), 0),
     tasksCompleted: completedTasks.length,
     streak: calculateStreak(sessions)
   };

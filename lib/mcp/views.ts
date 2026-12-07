@@ -11,6 +11,7 @@ import { compact } from "@/lib/mcp/context";
 import { proposalLapsed, proposalState } from "@/lib/proposals";
 import { taskState } from "@/lib/tasks";
 import { todayKey } from "@/lib/dates";
+import { resolveSlotTrack } from "@/lib/track";
 import type { BlockProposal, Course, Paper, PomodoroSession, ScheduleSlot, Task } from "@/types";
 
 export type Timing = "past" | "now" | "upcoming";
@@ -70,11 +71,19 @@ export function blockView(slot: ScheduleSlot, ctx: { dateKey: string; scheduleDa
     note: slot.note || undefined,
     tentative: slot.tentative || undefined,
     noFocus: slot.noFocus || undefined,
+    // plan/23 §1.1 — the stored track, else what the block is for implies (trackSource says which).
+    ...resolvedTrackView(slot),
     meeting: slot.meeting,
     // plan/21 F3/F8 — who placed it (absent = the person) and the person's own wrap-up answer.
     source: slot.source === "butler" ? "butler" : undefined,
     selfReport: slot.selfReport?.outcome
   });
+}
+
+/** `track` / `trackSource` for a block view: absent when the block is unclassified. */
+function resolvedTrackView(slot: ScheduleSlot) {
+  const { track, trackSource } = resolveSlotTrack(slot);
+  return track ? { track, trackSource: trackSource ?? undefined } : {};
 }
 
 /** plan/21 F1 — a proposed block as Claude sees it: the block it would become, why, and where it stands. */

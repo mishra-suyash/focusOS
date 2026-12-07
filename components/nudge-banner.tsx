@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { useAuth } from "@/components/auth-provider";
 import { useFeatures } from "@/hooks/use-features";
 import { useUserSettings } from "@/hooks/use-user-settings";
-import { dashboardWidgetsAfterModuleToggle, withModuleToggled } from "@/lib/features";
+import { moduleTogglePatch } from "@/lib/features";
 import { computeNudges, type NudgeData } from "@/lib/nudges";
 import { todayKey } from "@/lib/dates";
 
@@ -53,11 +53,7 @@ export function NudgeBanner({ data }: { data: NudgeData }) {
   }
 
   function turnOn() {
-    const dashboardWidgets = dashboardWidgetsAfterModuleToggle(settings, nudge!.moduleId, true);
-    update({
-      enabledModules: withModuleToggled(settings, nudge!.moduleId, true),
-      ...(dashboardWidgets ? { dashboardWidgets } : {})
-    });
+    update(moduleTogglePatch(settings, nudge!.moduleId, true));
   }
 
   return (

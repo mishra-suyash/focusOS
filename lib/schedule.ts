@@ -271,6 +271,8 @@ export function createSlot(partial: Partial<ScheduleSlot> = {}): ScheduleSlot {
     tentative: partial.tentative,
     // Dropped here, a "haircut" block would turn back into focus work on every rebuild.
     ...(partial.noFocus ? { noFocus: true as const } : {}),
+    // plan/23 §1.1 — likewise: a rebuild that drops the track turns a degree block back into PhD work.
+    ...(partial.track ? { track: partial.track, trackSource: partial.trackSource ?? ("user" as const) } : {}),
     meeting: partial.meeting,
     // plan/21 F3/F8 — who placed it and the wrap-up's answer, which must survive a rebuild the same way.
     source: partial.source,
